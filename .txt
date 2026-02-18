@@ -1,0 +1,23 @@
+i was saying could be long CV: 3-4 pages = 1,500-2,000 tokens (not 800) it can be 1 or 2 or more pages,
+with each turn we are sending these Candidate CV:             1,700 tokens
+  Job description:            900 tokens
+  Company info:               350 tokens i mean why we dont need to send these at every time just a summary we need to work on this we must be doing prompt and context caching, again we are storing cv,jd, com info we should not it should be done once i think even we do this like for one opening we need to store this once and relevant candidate shoulde be connect to these details, so did you added exception handling also. we are only implementing this specific part of agent not thSTT ans TTS Added industry benchmarks and streaming architecture requirements:
+  - STT streaming
+  - LLM streaming (start TTS on first token)
+  - TTS streaming (start playback immediately)
+  - Target: Agent begins speaking at ~400-700ms. too much in sending in evey LLM call Realistic document sizes:
+  - CV: 1,700 tokens (3-4 pages, not 800)
+  - JD: 900 tokens (not 500)
+  - Company: 350 tokens (not 150)
+  - Total per turn: 3,485 tokens
+  duration can be 15 minutes or more no hard lines Duration limits: 90-min soft, 120-min hard, 
+
+
+  -------------------------------------------
+  NOT in Scope:
+
+  - ❌ STT implementation
+  - ❌ TTS implementation
+  - ❌ Frontend/UI
+  - ❌ MongoDB setup
+  - ❌ CRUD for jobs/candidates/companies

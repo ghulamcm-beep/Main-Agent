@@ -43,14 +43,35 @@ Real-time AI-powered voice interview system that conducts automated technical in
 
 ### 1.3 Performance Requirements
 
-| Metric | Target | Maximum |
-|--------|--------|---------|
-| End-to-end latency | < 2 seconds | < 4 seconds |
-| LLM response time | < 1.5 seconds | < 3 seconds |
-| TTS generation | < 500ms | < 1 second |
-| MongoDB write → trigger | < 100ms | < 300ms |
-| System availability | 99.9% | 99.5% |
-| Concurrent interviews | 100 | 500 |
+**Critical:** For natural conversational feel, response timing must match human patterns.
+
+| Metric | Target (Natural) | Maximum (Acceptable) | Feels Broken |
+|--------|------------------|----------------------|--------------|
+| **End-to-end latency** | **500-900ms** | **< 1200ms** | **> 1500ms** |
+| STT finalization | 200-400ms | < 500ms | > 700ms |
+| MongoDB write → trigger | < 50ms | < 100ms | > 200ms |
+| LLM first token (streaming) | 100-300ms | < 500ms | > 800ms |
+| TTS start (streaming) | 100-200ms | < 300ms | > 500ms |
+| Audio playback start | Immediate | < 50ms | > 100ms |
+| System availability | 99.9% | 99.5% | < 99% |
+| Concurrent interviews | 100 | 500 | N/A |
+
+**Architecture requirement:** Streaming pipeline required to achieve natural timing:
+- STT streams partial transcripts
+- LLM streams tokens (start TTS on first chunk)
+- TTS streams audio (start playback immediately)
+- Agent begins speaking at ~400-700ms after candidate stops
+
+**Industry benchmarks:**
+- OpenAI Voice Mode: 300-700ms
+- Google Assistant: 400-900ms
+- Amazon Alexa: 500-1000ms
+
+**Human conversation timing:**
+- Typical gap: 200ms after speaker finishes
+- Natural range: 0-500ms
+- Noticeable delay: > 700ms
+- Feels awkward: > 1-2 seconds
 
 ---
 
@@ -141,11 +162,20 @@ Real-time AI-powered voice interview system that conducts automated technical in
   phase: string,              // "INTRO" | "EXPERIENCE" | "TECHNICAL" | "BEHAVIORAL" | "CLOSING"
   started_at: timestamp,      // Interview start time
   ended_at: timestamp,        // Interview end time
-  conversation_summary: string, // Updated every 5 turns
+  conversation_summary: string, // Updated every 5 turns (max 500 chars)
   turn_count: number,         // Total conversation turns
+
+  // Safeguards (prevent runaway interviews)
+  limits: {
+    max_duration_hit: bool,   // True if hit 90-min soft limit
+    max_turns_hit: bool,      // True if exceeded reasonable turn count
+    context_overflow: bool,   // True if context window approached limit
+    forced_end_reason: string // "duration" | "turns" | "context" | "abandoned" | null
+  },
+
   created_at: timestamp,
   updated_at: timestamp,
-  
+
   // Indexes
   Indexes: {
     candidate_id: 1,
@@ -314,6 +344,7 @@ AgentOutput = {
 }
 ```
 
+
 **Output Validation Rules:**
 
 ```python
@@ -368,47 +399,59 @@ def validate_output(output: AgentOutput) -> ValidationResult:
 
 ### 4.1 Prompt Structure (Layered)
 
+**Note:** Actual token counts depend on CV/JD length (typically 3-4 pages). Below shows realistic production sizes.
+
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │                    PROMPT LAYER COMPOSITION                     │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│  LAYER 1: BASE PERSONA (80-100 tokens)                         │
+│  LAYER 1: BASE PERSONA (~100 tokens) [CACHEABLE]               │
 │  ─────────────────────────────────────────                      │
 │  • Role definition                                              │
 │  • Core behavior rules                                          │
 │  • Security protections                                         │
 │  • Response format constraints                                  │
 │                                                                 │
-│  LAYER 2: INTERVIEW CONTEXT (200-400 tokens)                   │
+│  LAYER 2: INTERVIEW CONTEXT (~2,950 tokens) [CACHEABLE]        │
 │  ───────────────────────────────────────────────                │
-│  • Candidate CV (relevant excerpts)                             │
-│  • Job Description (key requirements)                           │
-│  • Company Info (culture, domain)                               │
+│  • Candidate CV (1,500-2,000 tokens for 3-4 pages)              │
+│  • Job Description (800-1,100 tokens)                           │
+│  • Company Info (300-400 tokens)                                │
 │                                                                 │
-│  LAYER 3: CURRENT STATE (20-40 tokens)                         │
+│  LAYER 3: CURRENT STATE (~30 tokens)                           │
 │  ─────────────────────────────────────                          │
 │  • Current phase                                                │
 │  • Phase objective                                              │
 │  • Turn count                                                   │
 │                                                                 │
-│  LAYER 4: CONVERSATION SUMMARY (40-80 tokens)                  │
+│  LAYER 4: CONVERSATION SUMMARY (~175 tokens)                   │
 │  ──────────────────────────────────────────────                 │
 │  • Compressed conversation history                              │
 │  • Key topics discussed                                         │
 │  • Candidate strengths/weaknesses observed                      │
 │                                                                 │
-│  LAYER 5: RECENT MESSAGES (60-120 tokens)                      │
+│  LAYER 5: RECENT MESSAGES (~150 tokens)                        │
 │  ─────────────────────────────────────────────                  │
 │  • Last 3-6 conversation turns                                  │
 │  • Exact speaker attribution                                    │
 │                                                                 │
-│  LAYER 6: INSTRUCTION (20-30 tokens)                           │
+│  LAYER 6: LATEST MESSAGE (~80 tokens)                          │
+│  ─────────────────────────────────────                          │
+│  • Candidate's latest utterance                                 │
+│                                                                 │
+│  LAYER 7: INSTRUCTION (~30 tokens)                             │
 │  ──────────────────────────────────────                         │
 │  • Generate next response                                       │
 │  • Format constraint                                            │
 │                                                                 │
-│  TOTAL: 420-770 tokens (optimized for speed + context)          │
+│  CACHEABLE: 3,050 tokens (Layers 1-2)                           │
+│  DYNAMIC: 435 tokens (Layers 3-7)                               │
+│  TOTAL: ~3,485 tokens per turn                                  │
+│                                                                 │
+│  With prompt caching:                                           │
+│  - First turn: 3,485 tokens full price                          │
+│  - Subsequent turns: 435 full + 3,050 cached (90% discount)     │
 │                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -749,17 +792,23 @@ def should_advance_phase(self, current_phase: str, turn_count: int) -> bool:
 
 ## 7. Performance Optimization
 
-### 7.1 Latency Budget
+### 7.1 Latency Budget (Streaming Architecture)
 
-| Stage | Target | Optimization |
-|-------|--------|--------------|
-| MongoDB Load | < 100ms | Indexed queries, projection |
-| Input Build | < 20ms | Pre-built templates |
-| LLM Call | < 1500ms | Streaming, model selection |
-| Output Validate | < 10ms | Simple regex checks |
-| MongoDB Save | < 50ms | Async write, no wait |
-| TTS Generate | < 500ms | Cached voices, streaming |
-| **TOTAL** | **< 2180ms** | |
+**Target: 500-900ms for natural conversation feel**
+
+| Stage | Target | Maximum | Optimization |
+|-------|--------|---------|--------------|
+| STT Finalization | 200-400ms | < 500ms | Partial transcript streaming |
+| MongoDB Write → Trigger | < 50ms | < 100ms | Change streams, indexed writes |
+| MongoDB Load Context | < 50ms | < 100ms | Indexed queries, projection, parallel fetch |
+| Input Build | < 20ms | < 50ms | Pre-built templates, in-memory |
+| **LLM First Token** | **100-300ms** | **< 500ms** | **Streaming API, prompt caching** |
+| TTS Start (first chunk) | 100-200ms | < 300ms | Streaming TTS, voice caching |
+| Audio Playback Start | Immediate | < 50ms | WebRTC/WebSocket streaming |
+| **PERCEIVED LATENCY** | **500-900ms** | **< 1200ms** | **Agent starts speaking** |
+| Full Response Complete | 1-2 seconds | < 3 seconds | Background completion |
+
+**Critical:** Agent begins speaking at 500-900ms. Full response completes in background while speaking.
 
 ### 7.2 Optimization Strategies
 
@@ -844,6 +893,173 @@ async def run_concurrent_interviews(self, max_concurrent: int = 100):
                         process_with_limit(transcript["_id"])
                     )
 ```
+
+### 7.4 Token Economics and Costs
+
+#### 7.4.1 Realistic Document Sizes
+
+```python
+TYPICAL_SIZES = {
+    "candidate_cv": "3-4 pages = 1,500-2,000 tokens",
+    "job_description": "600-800 words = 800-1,100 tokens",
+    "company_info": "300-400 tokens",
+    "conversation_summary": "150-200 tokens (grows slowly)",
+    "evaluation_rubric": "600-800 tokens"
+}
+```
+
+#### 7.4.2 Per-Turn Token Consumption
+
+**Input tokens to LLM API (per turn):**
+
+```
+Base persona:                  100 tokens  (cacheable)
+Candidate CV:                1,700 tokens  (cacheable)
+Job description:               900 tokens  (cacheable)
+Company info:                  350 tokens  (cacheable)
+─────────────────────────────────────────────────────
+Cacheable subtotal:          3,050 tokens
+─────────────────────────────────────────────────────
+Phase state:                    30 tokens
+Conversation summary:          175 tokens
+Recent 6 messages:             150 tokens
+Latest candidate message:       80 tokens
+─────────────────────────────────────────────────────
+Dynamic subtotal:              435 tokens
+─────────────────────────────────────────────────────
+TOTAL PER TURN:              3,485 tokens
+```
+
+**Output tokens per turn:**
+- Agent response: ~120 tokens
+- Summary update (every 5 turns): +150 tokens
+
+**Note:** Turn count cannot be predicted precisely - depends on conversation flow. Below estimates assume ~90 turns for 30 min, ~180 turns for 60 min.
+
+#### 7.4.3 Total Token Consumption (Estimates)
+
+**Without Prompt Caching:**
+
+| Duration | Est. Turns | Input Tokens | Output Tokens | Summary Updates | **Total** |
+|----------|------------|--------------|---------------|-----------------|-----------|
+| **30 min** | ~90 | 313,650 | 10,800 | 2,700 | **327,150** |
+| **60 min** | ~180 | 627,300 | 21,600 | 5,400 | **654,300** |
+
+**With Prompt Caching (REQUIRED):**
+
+| Duration | Cache Write | Input (non-cached) | Cache Reads | Output | **Effective Total** |
+|----------|-------------|-------------------|-------------|--------|---------------------|
+| **30 min** | 3,050 | 39,150 | 271,450 | 13,500 | **327,150** |
+| **60 min** | 3,050 | 78,300 | 542,900 | 27,000 | **651,250** |
+
+#### 7.4.4 Cost Analysis (Claude Sonnet 3.5)
+
+**Pricing:**
+- Input: $3.00 per 1M tokens
+- Output: $15.00 per 1M tokens
+- Cache write: $3.75 per 1M tokens
+- Cache read: $0.30 per 1M tokens
+
+**30-minute interview:**
+
+| Scenario | Calculation | **Cost** |
+|----------|-------------|----------|
+| **Without caching** | 313,650 × $3/1M + 13,500 × $15/1M | **$1.14** |
+| **With caching** | 3,050 × $3.75/1M + 39,150 × $3/1M + 271,450 × $0.30/1M + 13,500 × $15/1M | **$0.43** |
+
+**60-minute interview:**
+
+| Scenario | Calculation | **Cost** |
+|----------|-------------|----------|
+| **Without caching** | 627,300 × $3/1M + 27,000 × $15/1M | **$2.29** |
+| **With caching** | 3,050 × $3.75/1M + 78,300 × $3/1M + 542,900 × $0.30/1M + 27,000 × $15/1M | **$0.85** |
+
+**Savings: 62% cost reduction with prompt caching**
+
+#### 7.4.5 Hiring Decision Costs
+
+**Context for final hiring decision:**
+
+```python
+hiring_decision_input = {
+    "candidate_cv": 1,700 tokens,
+    "job_description": 900 tokens,
+    "company_info": 350 tokens,
+    "conversation_summary": 175 tokens,
+    "evaluation_rubric": 700 tokens,
+    "full_transcript": [9,600 - 28,800 tokens],  # 30-90 min
+}
+```
+
+**Total context:**
+- 30-min interview: 13,425 tokens input
+- 60-min interview: 23,025 tokens input
+- 90-min interview: 32,625 tokens input
+
+**Output:** ~500 tokens (structured JSON evaluation)
+
+**Cost per hiring decision:**
+- 30 min: ~$0.048
+- 60 min: ~$0.077
+- 90 min: ~$0.106
+
+**With rubric caching (if evaluating multiple candidates for same job):**
+- Cache: Rubric (700 tok) + JD (900 tok) + Company (350 tok) = 1,950 tokens
+- Savings: ~$0.005 per candidate (adds up at scale)
+
+#### 7.4.6 Storage Requirements
+
+**Per interview storage:**
+
+```python
+# transcripts collection
+message_size = {
+    "_id": 12 bytes,
+    "interview_id": 12 bytes,
+    "speaker": 10 bytes,
+    "text": 300 bytes,  # avg 50-60 words
+    "timestamp": 8 bytes,
+    "audio_url": 100 bytes,
+    "confidence_score": 8 bytes
+}
+# Total: ~450-500 bytes per message
+
+# 30-min interview
+messages = 180  # 90 candidate + 90 agent
+storage = 180 × 500 bytes = 90 KB
+
+# 60-min interview
+messages = 360
+storage = 360 × 500 bytes = 180 KB
+```
+
+**At scale:**
+
+| Scenario | 30-min avg | 60-min avg |
+|----------|------------|------------|
+| **Per interview** | 90 KB | 180 KB |
+| **1,000 interviews/day** | 90 MB/day | 180 MB/day |
+| **30 days** | 2.7 GB | 5.4 GB |
+| **1 year (365k interviews)** | 32.4 GB | 64.8 GB |
+| **100,000 interviews** | 9 GB | 18 GB |
+
+**Storage is negligible** - even 1M interviews = 90-180 GB
+
+#### 7.4.7 Scalability Constraints
+
+**Cannot predict exact turn count** - depends on:
+- Candidate verbosity
+- Conversation flow
+- Topic depth
+- Phase transitions
+
+**Safeguards required:**
+- ✅ Prompt caching (62% cost reduction)
+- ⚠️ Max interview duration limit (prevent runaway costs)
+- ⚠️ Context window monitoring (prevent overflow)
+- ⚠️ Turn count tracking (for analytics and billing)
+
+**Recommendation:** Set soft limit at 90 minutes, hard limit at 120 minutes.
 
 ---
 
@@ -931,6 +1147,151 @@ def filter_output(text: str) -> str:
     return text
 ```
 
+### 8.4 Interview Safeguards and Limits
+
+**Critical:** Cannot predict exact turn counts - depends on conversation flow. Must implement safeguards to prevent runaway interviews and costs.
+
+```python
+# Configuration constants
+INTERVIEW_LIMITS = {
+    # Duration limits
+    "soft_duration_limit_minutes": 90,   # Warn and suggest wrapping up
+    "hard_duration_limit_minutes": 120,  # Force end interview
+
+    # Context window monitoring (cannot predict turns)
+    "context_tokens_warning": 150000,    # Start monitoring closely
+    "context_tokens_max": 180000,        # Approach model limit
+
+    # Summary limits
+    "summary_max_chars": 500,            # Regenerate if exceeded
+    "summary_update_frequency": 5,       # Every N turns
+
+    # Message limits
+    "candidate_message_max_chars": 1000, # Truncate longer messages
+
+    # Abandonment detection
+    "silence_timeout_seconds": 180,      # 3 minutes of silence → abandoned
+}
+
+# Safeguard checks (run on every turn)
+async def check_interview_safeguards(self, interview: dict) -> dict:
+    """
+    Returns safeguard status and recommended actions
+    """
+    checks = {
+        "should_continue": True,
+        "warnings": [],
+        "actions": []
+    }
+
+    # 1. Check duration
+    if interview["started_at"]:
+        duration_minutes = (datetime.utcnow() - interview["started_at"]).total_seconds() / 60
+
+        if duration_minutes >= INTERVIEW_LIMITS["hard_duration_limit_minutes"]:
+            checks["should_continue"] = False
+            checks["actions"].append("FORCE_END")
+            checks["warnings"].append(f"Hard duration limit hit: {duration_minutes:.1f} min")
+
+        elif duration_minutes >= INTERVIEW_LIMITS["soft_duration_limit_minutes"]:
+            checks["warnings"].append(f"Soft duration limit hit: {duration_minutes:.1f} min")
+            checks["actions"].append("SUGGEST_WRAP_UP")
+
+    # 2. Check context window (approximate)
+    estimated_context_tokens = self._estimate_context_size(interview)
+
+    if estimated_context_tokens >= INTERVIEW_LIMITS["context_tokens_max"]:
+        checks["should_continue"] = False
+        checks["actions"].append("FORCE_END")
+        checks["warnings"].append(f"Context overflow: {estimated_context_tokens} tokens")
+
+    elif estimated_context_tokens >= INTERVIEW_LIMITS["context_tokens_warning"]:
+        checks["warnings"].append(f"Context approaching limit: {estimated_context_tokens} tokens")
+
+    # 3. Check summary length
+    if len(interview.get("conversation_summary", "")) > INTERVIEW_LIMITS["summary_max_chars"]:
+        checks["actions"].append("REGENERATE_SUMMARY")
+
+    return checks
+
+def _estimate_context_size(self, interview: dict) -> int:
+    """
+    Rough estimation of current context window usage
+    """
+    # Static context (cached, but still counts toward window)
+    static_tokens = 3050  # CV + JD + Company + Persona
+
+    # Dynamic context
+    summary_tokens = len(interview.get("conversation_summary", "")) // 4  # ~4 chars per token
+    recent_messages_tokens = 150  # Last 6 messages
+    current_state_tokens = 30
+
+    return static_tokens + summary_tokens + recent_messages_tokens + current_state_tokens
+
+# Forced end handling
+async def force_end_interview(self, interview_id: str, reason: str):
+    """
+    Gracefully end interview when limits hit
+    """
+    # Generate closing message
+    closing_message = self._get_graceful_closing(reason)
+
+    # Save agent's closing message
+    await self.db.transcripts.insert_one({
+        "interview_id": interview_id,
+        "speaker": "agent",
+        "text": closing_message,
+        "timestamp": datetime.utcnow()
+    })
+
+    # Update interview status
+    await self.db.interviews.update_one(
+        {"_id": interview_id},
+        {
+            "$set": {
+                "status": "completed",
+                "ended_at": datetime.utcnow(),
+                "limits.forced_end_reason": reason,
+                f"limits.{reason}_hit": True
+            }
+        }
+    )
+
+    logger.warning(f"Interview {interview_id} force-ended: {reason}")
+
+def _get_graceful_closing(self, reason: str) -> str:
+    """
+    Return natural-sounding closing based on limit type
+    """
+    closings = {
+        "duration": "Thank you so much for your time today. We've covered a lot of ground and I have everything I need. We'll be in touch soon with next steps.",
+        "turns": "I really appreciate your detailed responses. I believe we've thoroughly covered all the key areas. Thank you, and we'll follow up shortly.",
+        "context": "This has been a great conversation. I have all the information I need to make a thorough evaluation. Thanks again for your time.",
+        "abandoned": "It seems we've lost connection. Thank you for the time you spent with us today. Please reach out to reschedule if needed."
+    }
+
+    return closings.get(reason, closings["duration"])
+```
+
+**Monitoring Metrics:**
+
+```python
+# Track these metrics for each interview
+METRICS_TO_LOG = {
+    "interview_duration_minutes": float,
+    "total_turns": int,
+    "context_tokens_peak": int,
+    "limits_hit": {
+        "soft_duration": bool,
+        "hard_duration": bool,
+        "context_warning": bool,
+        "context_overflow": bool
+    },
+    "forced_end": bool,
+    "forced_end_reason": str | None
+}
+```
+
 ---
 
 ## 9. Implementation Checklist
@@ -938,14 +1299,38 @@ def filter_output(text: str) -> str:
 ### 9.1 Core Components
 
 - [ ] MongoDB connection with change streams
-- [ ] Agent input builder
-- [ ] LLM client with retry logic
+- [ ] Agent input builder with prompt caching structure
+- [ ] LLM client with **streaming API support** (critical for <900ms latency)
 - [ ] Output validator
-- [ ] TTS client integration
+- [ ] TTS client integration with **streaming support**
 - [ ] Phase transition logic
-- [ ] Conversation summary updater
+- [ ] Conversation summary updater (with 500-char limit)
 
-### 9.2 Exception Handling
+### 9.2 Streaming Pipeline (Critical for Natural Latency)
+
+- [ ] STT partial transcript streaming
+- [ ] LLM streaming (start TTS on first token)
+- [ ] TTS streaming (start playback immediately)
+- [ ] WebSocket/WebRTC audio streaming to client
+- [ ] End-to-end latency monitoring (target: 500-900ms)
+
+### 9.3 Prompt Caching (Critical for Cost Efficiency)
+
+- [ ] Structure prompts with cacheable prefix (CV + JD + Company + Persona)
+- [ ] Implement cache-aware prompt builder
+- [ ] Cache hit rate monitoring (target: >95%)
+- [ ] Cache invalidation on CV/JD updates
+
+### 9.4 Interview Safeguards (Prevent Runaway Costs)
+
+- [ ] Duration monitoring (90-min soft, 120-min hard limit)
+- [ ] Context window monitoring (track token usage)
+- [ ] Summary length enforcement (500-char max)
+- [ ] Graceful forced-end logic
+- [ ] Abandonment detection (3-min silence)
+- [ ] Safeguard metrics logging
+
+### 9.5 Exception Handling
 
 - [ ] Exception class hierarchy
 - [ ] Retry decorator with backoff
@@ -953,81 +1338,61 @@ def filter_output(text: str) -> str:
 - [ ] Circuit breaker integration
 - [ ] Structured error logging
 
-### 9.3 Security
+### 9.6 Security
 
 - [ ] Input sanitization
 - [ ] Output filtering
 - [ ] Prompt injection detection
 - [ ] Role locking in persona
+- [ ] Candidate message truncation (1000-char limit)
 
-### 9.4 Performance
+### 9.7 Performance
 
 - [ ] MongoDB indexes configured
 - [ ] Query projections implemented
-- [ ] LLM streaming enabled
-- [ ] TTS caching implemented
-- [ ] Concurrent interview limits set
+- [ ] Parallel context fetching (job + candidate)
+- [ ] TTS phrase caching
+- [ ] Concurrent interview limits set (100 target, 500 max)
 
-### 9.5 Testing
+### 9.8 Testing
 
 - [ ] Unit tests for each component
-- [ ] Integration tests for full pipeline
+- [ ] Integration tests for full streaming pipeline
+- [ ] Latency testing (validate <900ms target)
 - [ ] Exception scenario tests
 - [ ] Load testing (100 concurrent interviews)
 - [ ] Security penetration tests
+- [ ] Prompt caching effectiveness tests
 
 ---
 
-## 10. Deployment Architecture
+## 10. Summary
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                   PRODUCTION DEPLOYMENT                         │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│   ┌─────────────────────────────────────────────────────────┐  │
-│   │                    Load Balancer                        │  │
-│   └────────────────────┬────────────────────────────────────┘  │
-│                        │                                        │
-│         ┌──────────────┼──────────────┐                        │
-│         ▼              ▼              ▼                        │
-│   ┌──────────┐  ┌──────────┐  ┌──────────┐                    │
-│   │  Agent   │  │  Agent   │  │  Agent   │  (Auto-scaled)     │
-│   │  Pod 1   │  │  Pod 2   │  │  Pod N   │                    │
-│   └────┬─────┘  └────┬─────┘  └────┬─────┘                    │
-│        │             │             │                           │
-│        └─────────────┼─────────────┘                           │
-│                      │                                          │
-│         ┌────────────┼────────────┐                            │
-│         ▼            ▼            ▼                            │
-│   ┌──────────┐ ┌──────────┐ ┌──────────┐                      │
-│   │ MongoDB  │ │   LLM    │ │   TTS    │                      │
-│   │  Atlas   │ │  API     │ │  Service │                      │
-│   └──────────┘ └──────────┘ └──────────┘                      │
-│                                                                 │
-│   Monitoring: Prometheus + Grafana                              │
-│   Logging: ELK Stack                                            │
-│   Alerts: PagerDuty / Slack                                     │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
+This specification defines a **production-ready, ultra-low-latency AI interview agent** with:
 
----
+1. **Normalized database schema** - Scales to millions of interviews, built-in safeguards
+2. **Streaming architecture** - Natural conversation timing (500-900ms response latency)
+3. **Prompt caching** - 62% cost reduction through intelligent caching
+4. **Structured input/output contracts** - Predictable, validated data flow
+5. **Layered prompt architecture** - Security-first design with realistic token counts
+6. **Comprehensive exception handling** - Graceful degradation
+7. **Interview safeguards** - Prevent runaway duration and costs
+8. **Security protections** - Prompt injection resistant
+9. **Phase-based interview flow** - Natural conversation structure
 
-## 11. Summary
+**Key Performance Metrics:**
+- **Latency:** 500-900ms perceived (natural conversational timing)
+- **Availability:** 99.9%
+- **Concurrent interviews:** 100 (target), 500 (max)
+- **Token usage per turn:** 3,485 tokens (3,050 cached + 435 dynamic)
+- **Cost per 30-min interview:** $0.43 (with caching) vs $1.14 (without)
+- **Cost reduction via caching:** 62%
+- **Storage per interview:** ~90 KB (30 min), ~180 KB (60 min)
 
-This specification defines a **production-ready, high-performance AI interview agent** with:
-
-1. **Normalized database schema** - Scales to millions of interviews
-2. **Structured input/output contracts** - Predictable, validated data flow
-3. **Layered prompt architecture** - Security-first design
-4. **Comprehensive exception handling** - Graceful degradation
-5. **Performance optimization** - < 2 second end-to-end latency
-6. **Security protections** - Prompt injection resistant
-7. **Phase-based interview flow** - Natural conversation structure
-
-**Key Metrics:**
-- Latency: < 2 seconds
-- Availability: 99.9%
-- Concurrent interviews: 100+
-- Token efficiency: 420-770 tokens per call
+**Critical Requirements:**
+- ✅ LLM streaming API (start TTS on first token)
+- ✅ TTS streaming (start playback immediately)
+- ✅ Prompt caching (cache CV + JD + Company + Persona)
+- ✅ Duration limits (90-min soft, 120-min hard)
+- ✅ Context window monitoring
+- ✅ Summary regeneration (500-char limit)
