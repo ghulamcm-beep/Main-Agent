@@ -1,0 +1,46 @@
+TECHCORP - About Us
+
+TechCorp is a leading technology company specializing in AI-powered solutions and cloud infrastructure. Founded in 2015, we've grown from a small startup to a global company serving over 10 million users across 50 countries.
+
+Our Mission:
+Empower businesses with intelligent automation and scalable cloud infrastructure that drives innovation and growth.
+
+Company Culture:
+• Innovation-first mindset: We encourage experimentation and creative problem-solving
+• Collaborative environment: Cross-functional teams working together toward common goals
+• Continuous learning: Regular tech talks, workshops, and conference attendance
+• Work-life balance: Flexible hours, remote-friendly, and generous PTO policy
+• Diversity and inclusion: We value diverse perspectives and inclusive practices
+
+Tech Stack & Engineering Practices:
+• Modern technology stack: Python, JavaScript/TypeScript, Go
+• Cloud-native architecture on AWS with Kubernetes orchestration
+• Microservices architecture with event-driven design
+• CI/CD pipelines with automated testing and deployment
+• Agile methodology with 2-week sprints
+• Strong emphasis on code quality, testing, and documentation
+• Regular hackathons and innovation days
+
+Benefits & Perks:
+• Competitive compensation with equity options
+• Comprehensive health, dental, and vision insurance
+• $2,000 annual professional development budget
+• Latest MacBook Pro or Linux workstation
+• Home office setup stipend
+• Catered lunches and snacks (for office days)
+• Team building events and annual company retreat
+
+Growth Opportunities:
+• Clear career progression paths (IC and management tracks)
+• Mentorship programs for professional development
+• Internal mobility across teams and projects
+• Leadership training and technical certifications
+• Opportunity to work on cutting-edge AI and ML projects
+
+Recent Achievements:
+• Raised $50M Series C funding (2023)
+• Named one of "Best Places to Work in Tech" by TechCrunch (2024)
+• Launched AI Platform serving 1B+ API requests monthly
+• Engineering team grew from 50 to 200+ engineers
+
+This company info represents approximately 300-350 tokens of context.

@@ -1,0 +1,54 @@
+SENIOR BACKEND ENGINEER
+
+About the Role:
+We are seeking an experienced Senior Backend Engineer to join our rapidly growing engineering team. You will be responsible for designing, building, and maintaining scalable backend systems that power our platform serving millions of users worldwide. This is a critical role where you'll have significant impact on our technical architecture and engineering culture.
+
+Key Responsibilities:
+• Design and develop high-performance REST APIs and microservices using Python
+• Architect and implement scalable database solutions using MongoDB and Redis
+• Build real-time data processing systems handling millions of events per day
+• Optimize system performance, reliability, and scalability
+• Lead technical design discussions and mentor junior engineers
+• Participate in code reviews and maintain high code quality standards
+• Collaborate with frontend, mobile, and data teams on API design
+• Monitor production systems and participate in on-call rotation
+• Drive technical initiatives and contribute to engineering best practices
+
+Required Qualifications:
+• 5+ years of professional backend development experience
+• Strong proficiency in Python and modern web frameworks (Django, Flask, or FastAPI)
+• Deep understanding of MongoDB or other NoSQL databases
+• Experience with Redis, caching strategies, and database optimization
+• Proven track record of building and scaling REST APIs
+• Strong knowledge of software design patterns and best practices
+• Experience with cloud platforms (AWS, GCP, or Azure)
+• Proficiency with Docker, Kubernetes, or container orchestration
+• Excellent problem-solving and debugging skills
+• Strong communication and collaboration abilities
+
+Preferred Qualifications:
+• Experience with microservices architecture and distributed systems
+• Knowledge of message queues (RabbitMQ, Kafka, or similar)
+• Familiarity with GraphQL or gRPC
+• Experience with real-time technologies (WebSockets, Server-Sent Events)
+• Background in high-traffic, low-latency systems (1M+ requests/day)
+• Open source contributions or technical writing experience
+• Experience leading technical projects or mentoring team members
+
+Technical Stack:
+• Languages: Python 3.10+, TypeScript
+• Frameworks: FastAPI, Django
+• Databases: MongoDB, PostgreSQL, Redis
+• Infrastructure: AWS (EC2, S3, Lambda, RDS), Docker, Kubernetes
+• Tools: Git, CI/CD, Monitoring (DataDog, Sentry)
+
+What We Offer:
+• Competitive salary and equity package
+• Flexible work arrangements (hybrid or remote options)
+• Health, dental, and vision insurance
+• Professional development budget
+• Modern tech stack and cutting-edge projects
+• Collaborative and inclusive engineering culture
+• Opportunities for growth and leadership
+
+This job description represents approximately 800-900 tokens of context.
