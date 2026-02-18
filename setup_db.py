@@ -14,43 +14,41 @@ async def setup_database():
     client = AsyncIOMotorClient("mongodb://localhost:27017")
     db = client["interviews"]
 
-    print("🔧 Setting up MongoDB database...")
+    print("Setting up MongoDB database...")
 
-    # Create collections
+    # Drop all existing data (fresh start for testing)
+    print("\nClearing old data...")
     collections = ["companies", "jobs", "candidates", "interviews", "transcripts"]
     for collection in collections:
-        if collection not in await db.list_collection_names():
-            await db.create_collection(collection)
-            print(f"   ✅ Created collection: {collection}")
-        else:
-            print(f"   ⏭️  Collection already exists: {collection}")
+        await db[collection].delete_many({})
+        print(f"   Cleared collection: {collection}")
 
     # Create indexes
-    print("\n📑 Creating indexes...")
+    print("\nCreating indexes...")
 
     # Transcripts indexes
     await db.transcripts.create_index([("interview_id", 1), ("timestamp", -1)])
     await db.transcripts.create_index("speaker")
-    print("   ✅ Transcripts indexes created")
+    print("   [OK] Transcripts indexes created")
 
     # Interviews indexes
     await db.interviews.create_index("candidate_id")
     await db.interviews.create_index("job_id")
     await db.interviews.create_index("status")
     await db.interviews.create_index([("started_at", -1)])
-    print("   ✅ Interviews indexes created")
+    print("   [OK] Interviews indexes created")
 
     # Candidates indexes
     await db.candidates.create_index("email", unique=True)
-    print("   ✅ Candidates indexes created")
+    print("   [OK] Candidates indexes created")
 
     # Jobs indexes
     await db.jobs.create_index("company_id")
     await db.jobs.create_index([("title", "text")])
-    print("   ✅ Jobs indexes created")
+    print("   [OK] Jobs indexes created")
 
     # Insert sample data
-    print("\n📦 Creating sample data...")
+    print("\nCreating sample data...")
 
     # Sample company
     company_result = await db.companies.insert_one({
@@ -60,7 +58,7 @@ async def setup_database():
         "updated_at": datetime.utcnow()
     })
     company_id = company_result.inserted_id
-    print(f"   ✅ Company created: {company_id}")
+    print(f"   [OK] Company created: {company_id}")
 
     # Sample job
     job_result = await db.jobs.insert_one({
@@ -73,7 +71,7 @@ async def setup_database():
         "updated_at": datetime.utcnow()
     })
     job_id = job_result.inserted_id
-    print(f"   ✅ Job created: {job_id}")
+    print(f"   [OK] Job created: {job_id}")
 
     # Sample candidate
     candidate_result = await db.candidates.insert_one({
@@ -85,7 +83,7 @@ async def setup_database():
         "updated_at": datetime.utcnow()
     })
     candidate_id = candidate_result.inserted_id
-    print(f"   ✅ Candidate created: {candidate_id}")
+    print(f"   [OK] Candidate created: {candidate_id}")
 
     # Sample interview
     interview_result = await db.interviews.insert_one({
@@ -108,13 +106,32 @@ async def setup_database():
         "updated_at": datetime.utcnow()
     })
     interview_id = interview_result.inserted_id
-    print(f"   ✅ Interview created: {interview_id}")
+    print(f"   [OK] Interview created: {interview_id}")
+
+    # IMPORTANT: Agent sends the FIRST message (greeting)
+    await db.transcripts.insert_one({
+        "interview_id": interview_id,
+        "speaker": "agent",
+        "text": "Hello! Welcome to your interview for the Senior Backend Engineer position at TechCorp Inc. I'm excited to learn more about your background and experience. How are you doing today?",
+        "timestamp": datetime.utcnow(),
+        "audio_url": None,
+        "metadata": {
+            "phase": "INTRO",
+            "turn_count": 0,
+            "is_fallback": False,
+            "llm_provider": "system",
+            "estimated_tokens": 0,
+            "forced_end": False,
+            "reason": "initial_greeting"
+        }
+    })
+    print(f"   [OK] Initial agent greeting sent")
 
     print("\n" + "="*60)
-    print("✨ Database setup complete!")
+    print("[DONE] Database setup complete!")
     print("="*60)
-    print(f"\n📝 Sample Interview ID: {interview_id}")
-    print(f"📝 Use test_insert.py to send a candidate message")
+    print(f"\nSample Interview ID: {interview_id}")
+    print(f"Use test_insert.py to send a candidate message")
 
     client.close()
 

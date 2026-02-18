@@ -4,7 +4,7 @@ Full interview simulation - tests all phases and final evaluation.
 Run this AFTER starting the agent with: uv run python src/main.py
 """
 import asyncio
-from datetime import datetime, UTC
+from datetime import datetime
 from motor.motor_asyncio import AsyncIOMotorClient
 
 
@@ -67,11 +67,12 @@ async def run_full_interview():
             "interview_id": interview_id,
             "speaker": "candidate",
             "text": message,
-            "timestamp": datetime.now(UTC)
+            "timestamp": datetime.utcnow()
         })
 
         # Wait for agent to process (change stream + pipeline)
-        await asyncio.sleep(3)
+        # Gemini free tier: 5 requests/minute = 12 seconds between requests
+        await asyncio.sleep(13)
 
         # Check interview status
         interview = await db.interviews.find_one({"_id": interview_id})
@@ -120,11 +121,12 @@ async def run_full_interview():
     print("CONVERSATION TRANSCRIPT (Last 10 messages)")
     print("=" * 60)
 
+    # Get last 10 messages in chronological order (oldest to newest)
     messages = await db.transcripts.find(
         {"interview_id": interview_id}
-    ).sort("timestamp", -1).limit(10).to_list(length=10)
+    ).sort("timestamp", 1).limit(10).to_list(length=10)
 
-    for msg in reversed(messages):
+    for msg in messages:
         speaker = msg["speaker"].upper()
         text = msg["text"][:100]
         print(f"{speaker}: {text}...")

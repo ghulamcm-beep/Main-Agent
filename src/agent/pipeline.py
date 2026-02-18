@@ -75,7 +75,7 @@ async def process_candidate_message(
 
         # Check safeguards
         interview = await db.interviews.find_one({"_id": ObjectId(context.interview_id)})
-        safeguard_status = await check_interview_safeguards(interview, estimated_tokens)
+        safeguard_status = await check_interview_safeguards(interview, estimated_tokens, db)
 
         # Log warnings
         for warning in safeguard_status.warnings:
@@ -190,7 +190,7 @@ async def process_candidate_message(
             if next_phase:
                 new_phase = next_phase
                 phase_turn_count = 0  # Reset for new phase
-                logger.info(f"Phase transition: {context.phase} → {new_phase}")
+                logger.info(f"Phase transition: {context.phase} -> {new_phase}")
 
         # Check if interview should end
         interview_ended = should_end_interview(new_phase, phase_turn_count)

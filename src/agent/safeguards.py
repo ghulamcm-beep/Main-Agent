@@ -12,7 +12,7 @@ from src.agent.models import SafeguardStatus
 from src.config import Config, logger
 
 
-async def check_interview_safeguards(interview: dict, estimated_tokens: int) -> SafeguardStatus:
+async def check_interview_safeguards(interview: dict, estimated_tokens: int, db=None) -> SafeguardStatus:
     """
     Check all safeguards and return status with warnings/actions.
 
@@ -53,15 +53,22 @@ async def check_interview_safeguards(interview: dict, estimated_tokens: int) -> 
         forced_end_reason = f"Context window exceeded ({estimated_tokens} tokens)"
         logger.warning(f"[SAFEGUARD] Forcing end: {forced_end_reason}")
 
-    # 3. Abandonment detection
-    updated_at = interview.get("updated_at")
-    if updated_at:
-        silence_seconds = (datetime.utcnow() - updated_at).total_seconds()
-        if silence_seconds >= Config.SILENCE_TIMEOUT_SECONDS:
-            should_continue = False
-            forced_end_reason = f"Candidate abandoned (silent for {silence_seconds / 60:.0f} min)"
-            logger.warning(f"[SAFEGUARD] Marking abandoned: {forced_end_reason}")
-            actions.append("mark_abandoned")
+    # 3. Abandonment detection (check last message timestamp, not interview updated_at)
+    # NOTE: Abandonment should only check if there's actual conversation happening
+    # For new interviews or testing, we skip this check
+    if db is not None:
+        from bson import ObjectId
+        last_message = await db.transcripts.find_one(
+            {"interview_id": ObjectId(str(interview["_id"])), "speaker": "candidate"},
+            sort=[("timestamp", -1)]
+        )
+        if last_message:
+            silence_seconds = (datetime.utcnow() - last_message["timestamp"]).total_seconds()
+            if silence_seconds >= Config.SILENCE_TIMEOUT_SECONDS:
+                should_continue = False
+                forced_end_reason = f"Candidate abandoned (silent for {silence_seconds / 60:.0f} min)"
+                logger.warning(f"[SAFEGUARD] Marking abandoned: {forced_end_reason}")
+                actions.append("mark_abandoned")
 
     # 4. Turn count limits (backup safety)
     turn_count = interview.get("turn_count", 0)
