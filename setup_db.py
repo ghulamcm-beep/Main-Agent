@@ -94,6 +94,7 @@ async def setup_database():
         "status": "in_progress",
         "phase": "INTRO",
         "turn_count": 0,
+        "phase_turn_count": 0,  # Turns in current phase
         "conversation_summary": "",
         "started_at": datetime.utcnow(),
         "ended_at": None,
@@ -102,6 +103,7 @@ async def setup_database():
             "context_overflow": False,
             "forced_end_reason": None
         },
+        "evaluation": None,  # Will be populated when interview completes
         "created_at": datetime.utcnow(),
         "updated_at": datetime.utcnow()
     })

@@ -20,9 +20,9 @@ async def main():
         await MongoDB.connect()
         db = MongoDB.get_db()
 
-        logger.info("🤖 AI Interview Agent started!")
-        logger.info(f"📡 Listening for candidate messages in {Config.MONGODB_DB}...")
-        logger.info(f"🧠 Using LLM provider: {Config.LLM_PROVIDER}")
+        logger.info("AI Interview Agent started!")
+        logger.info(f"Listening for candidate messages in {Config.MONGODB_DB}...")
+        logger.info(f"Using LLM provider: {Config.LLM_PROVIDER}")
 
         # Watch change stream for new candidate messages
         pipeline = [
@@ -39,7 +39,7 @@ async def main():
                 transcript = change["fullDocument"]
                 transcript_id = str(transcript["_id"])
 
-                logger.info(f"\n📨 New candidate message received")
+                logger.info(f"\n[NEW MESSAGE] Received")
                 logger.info(f"   Transcript ID: {transcript_id}")
                 logger.info(f"   Message: {transcript['text'][:50]}...")
 
@@ -49,14 +49,14 @@ async def main():
                 )
 
     except KeyboardInterrupt:
-        logger.info("\n👋 Shutting down gracefully...")
+        logger.info("\nShutting down gracefully...")
 
     except Exception as e:
-        logger.error(f"❌ Fatal error: {e}", exc_info=True)
+        logger.error(f"[FATAL] {e}", exc_info=True)
 
     finally:
         await MongoDB.disconnect()
-        logger.info("🛑 Agent stopped")
+        logger.info("Agent stopped")
 
 
 async def process_message_with_error_handling(db, transcript_id: str):
@@ -69,10 +69,10 @@ async def process_message_with_error_handling(db, transcript_id: str):
     """
     try:
         output = await process_candidate_message(db, transcript_id)
-        logger.info(f"✅ Response generated: {output.response_text[:100]}...")
+        logger.info(f"[SUCCESS] Response generated: {output.response_text[:100]}...")
 
     except Exception as e:
-        logger.error(f"❌ Failed to process transcript {transcript_id}: {e}")
+        logger.error(f"[ERROR] Failed to process transcript {transcript_id}: {e}")
 
 
 if __name__ == "__main__":
