@@ -1,12 +1,11 @@
 [project]
 name = "main-agent"
 version = "0.1.0"
-description = "AI Interview Agent with LangGraph and Gemini Flash 2.5"
+description = "AI Interview Agent with Gemini Flash 2.5"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "langgraph>=0.2.0",
-    "langchain-google-genai>=2.0.0",
+    "google-generativeai>=0.8.0",
     "motor>=3.6.0",
     "pydantic>=2.10.0",
     "python-dotenv>=1.0.0",
@@ -18,4 +17,7 @@ dev = [
     "pytest-asyncio>=0.24.0",
     "ruff>=0.8.0",
     "black>=24.0.0",
+]
+tts = [
+    "aiohttp>=3.10.0",  # Only needed if you have a TTS service
 ]

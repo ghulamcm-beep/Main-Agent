@@ -1,0 +1,14 @@
+# Core dependencies
+google-generativeai>=0.8.0  # Gemini Flash 2.5
+motor>=3.6.0                # Async MongoDB driver
+pydantic>=2.10.0            # Data validation
+python-dotenv>=1.0.0        # Environment variables
+
+# Optional: TTS integration (only if you have a TTS service)
+# aiohttp>=3.10.0           # Async HTTP client for TTS handoff
+
+# Development dependencies
+pytest>=8.3.0
+pytest-asyncio>=0.24.0
+ruff>=0.8.0
+black>=24.0.0

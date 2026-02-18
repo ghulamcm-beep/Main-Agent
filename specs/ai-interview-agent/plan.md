@@ -5,31 +5,31 @@
 
 ## Summary
 
-Build a real-time AI interview agent using **LangGraph** that generates contextual responses within 500-900ms by listening to MongoDB change streams, loading interview context via references (not duplicates), using context caching for static data (CV/JD/Company), calling **Gemini Flash 2.5** with streaming API, and implementing safeguards to prevent runaway costs. The agent uses a state machine architecture for conversation management and supports easy model switching (Gemini → OpenAI → Anthropic).
+Build a real-time AI interview agent that generates contextual responses within 500-900ms by listening to MongoDB change streams, loading interview context via references (not duplicates), calling **Gemini Flash 2.5** with streaming API, and implementing safeguards to prevent runaway costs. The agent uses a simple async pipeline for conversation management and supports easy model switching (Gemini → OpenAI → Anthropic).
 
 **Key Technical Approach**:
-- **LangGraph** for agent orchestration and state management
+- **Simple async pipeline** (5 stages: load → build → generate → validate → save)
 - **Gemini Flash 2.5** as primary LLM (with multi-model abstraction layer)
 - Async Python with Motor (async MongoDB driver)
 - MongoDB change streams for event-driven architecture
 - Local development setup (MongoDB already installed)
-- Context caching strategy for cost efficiency
+- Direct Gemini SDK (no LangChain/LangGraph overhead)
 - No STT/TTS implementation (out of scope - handled by external services)
 
 ## Technical Context
 
 **Language/Version**: Python 3.13 (with uv package manager)
 **Primary Dependencies**:
-- `langgraph` (agent orchestration and state management)
-- `langchain-google-genai` (Gemini Flash 2.5 integration)
+- `google-generativeai` (Gemini Flash 2.5 SDK)
 - `motor` (async MongoDB driver)
 - `pydantic` (data validation)
 - `python-dotenv` (environment config)
+- `aiohttp` (async HTTP client for TTS)
 
 **Storage**: MongoDB (local installation, change streams)
 **Testing**: `pytest`, `pytest-asyncio`
 **Target Platform**: Local development (Windows/Linux)
-**Project Type**: LangGraph agent with multi-model support
+**Project Type**: Async pipeline with multi-model support
 **Performance Goals**:
 - <900ms perceived latency (P95)
 - Support 10-50 concurrent interviews (local development)
@@ -46,102 +46,67 @@ Build a real-time AI interview agent using **LangGraph** that generates contextu
 - Easy model switching (Gemini → OpenAI → Anthropic)
 - Agent-based architecture using LangGraph
 
-## LangGraph Agent Architecture
+## Simple Pipeline Architecture
 
-### Why LangGraph?
+### Why Simple Pipeline (No LangGraph)?
 
-**LangGraph** is a framework for building stateful, multi-step agent applications. Perfect for our interview agent because:
+**Direct async pipeline** - No framework overhead, just clean Python async code:
 
-1. **State Management**: Tracks conversation state across turns (phase, turn_count, summary)
-2. **Graph-Based Flow**: Define interview phases as nodes, transitions as edges
-3. **Conditional Routing**: Decide next phase based on LLM output + turn count
-4. **Persistence**: Save/resume interview state in MongoDB
-5. **Multi-Model Support**: Easy to swap LLM providers (Gemini → OpenAI → Anthropic)
-6. **Streaming**: Built-in support for streaming responses
-7. **Error Handling**: Retry logic and fallbacks built into the graph
+1. **Simplicity**: 5-stage pipeline is easier to understand and debug
+2. **Performance**: No framework overhead, direct control over execution
+3. **Flexibility**: Easy to modify and extend
+4. **Transparency**: Clear flow from input to output
 
-### Agent State Schema
-
-```python
-from typing import TypedDict, Literal
-
-class InterviewState(TypedDict):
-    """LangGraph state for interview agent"""
-
-    # Identifiers
-    interview_id: str
-    candidate_id: str
-    job_id: str
-
-    # Static context (loaded once, cached)
-    candidate_cv: str  # 1,500-2,000 tokens
-    job_description: str  # 800-1,100 tokens
-    company_info: str  # 300-400 tokens
-
-    # Dynamic state (changes each turn)
-    phase: Literal["INTRO", "EXPERIENCE", "TECHNICAL", "BEHAVIORAL", "CLOSING"]
-    turn_count: int
-    conversation_summary: str  # Max 500 chars
-    recent_messages: list[dict]  # Last 6 messages
-
-    # Current turn
-    latest_candidate_message: str
-    agent_response: str | None
-
-    # Safeguards
-    started_at: datetime
-    estimated_context_tokens: int
-
-    # Metadata
-    should_advance_phase: bool
-    should_end_interview: bool
-    forced_end_reason: str | None
-```
-
-### Agent Graph Structure
+### Pipeline Flow
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    LANGGRAPH AGENT FLOW                         │
+│                    SIMPLE ASYNC PIPELINE                        │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│  START → load_context → check_safeguards ─┐                    │
-│                                            │                    │
-│                                            ▼                    │
-│                                     safeguards_ok?              │
-│                                            │                    │
-│                                   ┌────────┴────────┐           │
-│                                   │                 │           │
-│                                  YES               NO           │
-│                                   │                 │           │
-│                                   ▼                 ▼           │
-│                          build_prompt      force_end_interview │
-│                                   │                 │           │
-│                                   ▼                 │           │
-│                          call_llm (Gemini)          │           │
-│                                   │                 │           │
-│                                   ▼                 │           │
-│                          validate_output            │           │
-│                                   │                 │           │
-│                         ┌─────────┴────────┐        │           │
-│                         │                  │        │           │
-│                       VALID            INVALID      │           │
-│                         │                  │        │           │
-│                         ▼                  ▼        │           │
-│                   save_response      use_fallback   │           │
-│                         │                  │        │           │
-│                         ▼                  │        │           │
-│                   update_summary           │        │           │
-│                    (every 5 turns)         │        │           │
-│                         │                  │        │           │
-│                         ▼                  │        │           │
-│                   check_phase_transition   │        │           │
-│                         │                  │        │           │
-│                         ▼                  │        │           │
-│                   send_to_tts ◄────────────┴────────┘           │
-│                         │                                       │
-│                         ▼                                       │
-│                        END                                      │
+│  MongoDB Change Stream (New Candidate Message)                  │
+│         ↓                                                       │
+│  ┌─────────────────────────────────────────────────────────┐   │
+│  │  STAGE 1: LOAD CONTEXT (50-100ms)                       │   │
+│  │    • Fetch interview document                           │   │
+│  │    • Parallel fetch: candidate, job, company            │   │
+│  │    • Fetch last 6 messages                              │   │
+│  │    • Check safeguards (duration, context)               │   │
+│  └─────────────────────────────────────────────────────────┘   │
+│         ↓                                                       │
+│  ┌─────────────────────────────────────────────────────────┐   │
+│  │  STAGE 2: BUILD PROMPT (10-20ms)                        │   │
+│  │    • Structure prompt with static context               │   │
+│  │    • Add dynamic context (summary, messages)            │   │
+│  │    • Add current candidate message                      │   │
+│  └─────────────────────────────────────────────────────────┘   │
+│         ↓                                                       │
+│  ┌─────────────────────────────────────────────────────────┐   │
+│  │  STAGE 3: CALL GEMINI (100-500ms)                       │   │
+│  │    • Stream response from Gemini Flash 2.5              │   │
+│  │    • First chunk arrives in 100-300ms                   │   │
+│  │    • Start TTS immediately                              │   │
+│  └─────────────────────────────────────────────────────────┘   │
+│         ↓                                                       │
+│  ┌─────────────────────────────────────────────────────────┐   │
+│  │  STAGE 4: VALIDATE OUTPUT (5-10ms)                      │   │
+│  │    • Check length <500 chars                            │   │
+│  │    • Detect JSON/metadata                               │   │
+│  │    • Detect prompt leaks                                │   │
+│  └─────────────────────────────────────────────────────────┘   │
+│         ↓                                                       │
+│  ┌─────────────────────────────────────────────────────────┐   │
+│  │  STAGE 5: SAVE & SEND (50-100ms)                        │   │
+│  │    • Save agent response to MongoDB                     │   │
+│  │    • Update interview state (turn_count, phase)         │   │
+│  │    • Update summary (every 5 turns)                     │   │
+│  │    • Send text to TTS service                           │   │
+│  └─────────────────────────────────────────────────────────┘   │
+│         ↓                                                       │
+│  TTS Service → Candidate Hears Response                         │
+│                                                                 │
+│  TOTAL: 215-730ms (Agent Only)                                  │
+│  PERCEIVED: 500-900ms (Including STT/TTS)                       │
 │                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -152,53 +117,86 @@ class InterviewState(TypedDict):
 
 ```python
 from abc import ABC, abstractmethod
+import google.generativeai as genai
 
 class LLMProvider(ABC):
     """Abstract base for LLM providers"""
 
     @abstractmethod
-    async def generate(self, prompt: str, context: dict) -> str:
+    async def generate(self, prompt: str) -> str:
         """Generate response from LLM"""
-        pass
-
-    @abstractmethod
-    def estimate_tokens(self, text: str) -> int:
-        """Estimate token count"""
         pass
 
 class GeminiProvider(LLMProvider):
     """Gemini Flash 2.5 implementation"""
 
     def __init__(self, api_key: str, model: str = "gemini-2.0-flash-exp"):
-        from langchain_google_genai import ChatGoogleGenerativeAI
-        self.llm = ChatGoogleGenerativeAI(
-            model=model,
-            api_key=api_key,
-            temperature=0.7,
-            streaming=True
-        )
+        genai.configure(api_key=api_key)
+        self.model = genai.GenerativeModel(model)
 
-    async def generate(self, prompt: str, context: dict) -> str:
-        # Gemini-specific implementation
-        response = await self.llm.agenerate([prompt])
-        return response.generations[0][0].text
+    async def generate(self, prompt: str) -> str:
+        response = await self.model.generate_content_async(
+            prompt,
+            generation_config=genai.GenerationConfig(
+                temperature=0.7,
+                max_output_tokens=150
+            )
+        )
+        return response.text
 
 class OpenAIProvider(LLMProvider):
     """OpenAI GPT-4 implementation (for future)"""
-    # ... similar structure
+
+    def __init__(self, api_key: str, model: str = "gpt-4-turbo"):
+        from openai import AsyncOpenAI
+        self.client = AsyncOpenAI(api_key=api_key)
+        self.model = model
+
+    async def generate(self, prompt: str) -> str:
+        response = await self.client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=150,
+            temperature=0.7
+        )
+        return response.choices[0].message.content
 
 class AnthropicProvider(LLMProvider):
     """Anthropic Claude implementation (for future)"""
-    # ... similar structure
+
+    def __init__(self, api_key: str, model: str = "claude-sonnet-4"):
+        from anthropic import AsyncAnthropic
+        self.client = AsyncAnthropic(api_key=api_key)
+        self.model = model
+
+    async def generate(self, prompt: str) -> str:
+        response = await self.client.messages.create(
+            model=self.model,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=150,
+            temperature=0.7
+        )
+        return response.content[0].text
 
 # Factory pattern
 def get_llm_provider(provider: str) -> LLMProvider:
+    import os
+
     if provider == "gemini":
-        return GeminiProvider(api_key=GEMINI_API_KEY)
+        return GeminiProvider(
+            api_key=os.getenv("GEMINI_API_KEY"),
+            model=os.getenv("GEMINI_MODEL", "gemini-2.0-flash-exp")
+        )
     elif provider == "openai":
-        return OpenAIProvider(api_key=OPENAI_API_KEY)
+        return OpenAIProvider(
+            api_key=os.getenv("OPENAI_API_KEY"),
+            model=os.getenv("OPENAI_MODEL", "gpt-4-turbo")
+        )
     elif provider == "anthropic":
-        return AnthropicProvider(api_key=ANTHROPIC_API_KEY)
+        return AnthropicProvider(
+            api_key=os.getenv("ANTHROPIC_API_KEY"),
+            model=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4")
+        )
     else:
         raise ValueError(f"Unknown provider: {provider}")
 ```
