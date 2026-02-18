@@ -5,43 +5,332 @@
 
 ## Summary
 
-Build a real-time AI interview agent that generates contextual responses within 500-900ms by listening to MongoDB change streams, loading interview context via references (not duplicates), using prompt caching for static context (CV/JD/Company), calling LLM with streaming API, and implementing safeguards to prevent runaway costs. The agent is a standalone Python service that processes candidate messages and hands off responses to a TTS service.
+Build a real-time AI interview agent using **LangGraph** that generates contextual responses within 500-900ms by listening to MongoDB change streams, loading interview context via references (not duplicates), using context caching for static data (CV/JD/Company), calling **Gemini Flash 2.5** with streaming API, and implementing safeguards to prevent runaway costs. The agent uses a state machine architecture for conversation management and supports easy model switching (Gemini → OpenAI → Anthropic).
 
 **Key Technical Approach**:
+- **LangGraph** for agent orchestration and state management
+- **Gemini Flash 2.5** as primary LLM (with multi-model abstraction layer)
 - Async Python with Motor (async MongoDB driver)
 - MongoDB change streams for event-driven architecture
-- Anthropic Claude API with streaming and prompt caching
-- Circuit breakers and retry logic for resilience
-- No STT/TTS implementation (out of scope)
+- Local development setup (MongoDB already installed)
+- Context caching strategy for cost efficiency
+- No STT/TTS implementation (out of scope - handled by external services)
 
 ## Technical Context
 
-**Language/Version**: Python 3.11+
+**Language/Version**: Python 3.13 (with uv package manager)
 **Primary Dependencies**:
+- `langgraph` (agent orchestration and state management)
+- `langchain-google-genai` (Gemini Flash 2.5 integration)
 - `motor` (async MongoDB driver)
-- `anthropic` (Claude SDK with streaming support)
 - `pydantic` (data validation)
-- `circuitbreaker` (resilience)
-- `asyncio` (async runtime)
+- `python-dotenv` (environment config)
 
-**Storage**: MongoDB 6.0+ (change streams, transactions)
-**Testing**: `pytest`, `pytest-asyncio`, `pytest-mock`
-**Target Platform**: Linux server (containerized)
-**Project Type**: Single async service
+**Storage**: MongoDB (local installation, change streams)
+**Testing**: `pytest`, `pytest-asyncio`
+**Target Platform**: Local development (Windows/Linux)
+**Project Type**: LangGraph agent with multi-model support
 **Performance Goals**:
 - <900ms perceived latency (P95)
-- 100 concurrent interviews
-- >95% cache hit rate
+- Support 10-50 concurrent interviews (local development)
+- Efficient token usage with context caching
 
 **Constraints**:
 - <900ms P95 latency (natural conversation timing)
-- <$0.50 per 30-min interview
-- <180K token context window
+- Minimal cost per interview (using Gemini Flash 2.5 - free tier initially)
+- <2M token context window (Gemini 2.0 Flash supports up to 1M tokens)
 
 **Scale/Scope**:
-- 100-500 concurrent interviews
-- ~1,000 interviews/day initially
-- Stateless service (horizontal scaling)
+- Local development and testing
+- 10-50 concurrent interviews initially
+- Easy model switching (Gemini → OpenAI → Anthropic)
+- Agent-based architecture using LangGraph
+
+## LangGraph Agent Architecture
+
+### Why LangGraph?
+
+**LangGraph** is a framework for building stateful, multi-step agent applications. Perfect for our interview agent because:
+
+1. **State Management**: Tracks conversation state across turns (phase, turn_count, summary)
+2. **Graph-Based Flow**: Define interview phases as nodes, transitions as edges
+3. **Conditional Routing**: Decide next phase based on LLM output + turn count
+4. **Persistence**: Save/resume interview state in MongoDB
+5. **Multi-Model Support**: Easy to swap LLM providers (Gemini → OpenAI → Anthropic)
+6. **Streaming**: Built-in support for streaming responses
+7. **Error Handling**: Retry logic and fallbacks built into the graph
+
+### Agent State Schema
+
+```python
+from typing import TypedDict, Literal
+
+class InterviewState(TypedDict):
+    """LangGraph state for interview agent"""
+
+    # Identifiers
+    interview_id: str
+    candidate_id: str
+    job_id: str
+
+    # Static context (loaded once, cached)
+    candidate_cv: str  # 1,500-2,000 tokens
+    job_description: str  # 800-1,100 tokens
+    company_info: str  # 300-400 tokens
+
+    # Dynamic state (changes each turn)
+    phase: Literal["INTRO", "EXPERIENCE", "TECHNICAL", "BEHAVIORAL", "CLOSING"]
+    turn_count: int
+    conversation_summary: str  # Max 500 chars
+    recent_messages: list[dict]  # Last 6 messages
+
+    # Current turn
+    latest_candidate_message: str
+    agent_response: str | None
+
+    # Safeguards
+    started_at: datetime
+    estimated_context_tokens: int
+
+    # Metadata
+    should_advance_phase: bool
+    should_end_interview: bool
+    forced_end_reason: str | None
+```
+
+### Agent Graph Structure
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    LANGGRAPH AGENT FLOW                         │
+├─────────────────────────────────────────────────────────────────┤
+│                                                                 │
+│  START → load_context → check_safeguards ─┐                    │
+│                                            │                    │
+│                                            ▼                    │
+│                                     safeguards_ok?              │
+│                                            │                    │
+│                                   ┌────────┴────────┐           │
+│                                   │                 │           │
+│                                  YES               NO           │
+│                                   │                 │           │
+│                                   ▼                 ▼           │
+│                          build_prompt      force_end_interview │
+│                                   │                 │           │
+│                                   ▼                 │           │
+│                          call_llm (Gemini)          │           │
+│                                   │                 │           │
+│                                   ▼                 │           │
+│                          validate_output            │           │
+│                                   │                 │           │
+│                         ┌─────────┴────────┐        │           │
+│                         │                  │        │           │
+│                       VALID            INVALID      │           │
+│                         │                  │        │           │
+│                         ▼                  ▼        │           │
+│                   save_response      use_fallback   │           │
+│                         │                  │        │           │
+│                         ▼                  │        │           │
+│                   update_summary           │        │           │
+│                    (every 5 turns)         │        │           │
+│                         │                  │        │           │
+│                         ▼                  │        │           │
+│                   check_phase_transition   │        │           │
+│                         │                  │        │           │
+│                         ▼                  │        │           │
+│                   send_to_tts ◄────────────┴────────┘           │
+│                         │                                       │
+│                         ▼                                       │
+│                        END                                      │
+│                                                                 │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### Multi-Model Support Design
+
+**Abstraction Layer** - Easy to switch LLM providers:
+
+```python
+from abc import ABC, abstractmethod
+
+class LLMProvider(ABC):
+    """Abstract base for LLM providers"""
+
+    @abstractmethod
+    async def generate(self, prompt: str, context: dict) -> str:
+        """Generate response from LLM"""
+        pass
+
+    @abstractmethod
+    def estimate_tokens(self, text: str) -> int:
+        """Estimate token count"""
+        pass
+
+class GeminiProvider(LLMProvider):
+    """Gemini Flash 2.5 implementation"""
+
+    def __init__(self, api_key: str, model: str = "gemini-2.0-flash-exp"):
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        self.llm = ChatGoogleGenerativeAI(
+            model=model,
+            api_key=api_key,
+            temperature=0.7,
+            streaming=True
+        )
+
+    async def generate(self, prompt: str, context: dict) -> str:
+        # Gemini-specific implementation
+        response = await self.llm.agenerate([prompt])
+        return response.generations[0][0].text
+
+class OpenAIProvider(LLMProvider):
+    """OpenAI GPT-4 implementation (for future)"""
+    # ... similar structure
+
+class AnthropicProvider(LLMProvider):
+    """Anthropic Claude implementation (for future)"""
+    # ... similar structure
+
+# Factory pattern
+def get_llm_provider(provider: str) -> LLMProvider:
+    if provider == "gemini":
+        return GeminiProvider(api_key=GEMINI_API_KEY)
+    elif provider == "openai":
+        return OpenAIProvider(api_key=OPENAI_API_KEY)
+    elif provider == "anthropic":
+        return AnthropicProvider(api_key=ANTHROPIC_API_KEY)
+    else:
+        raise ValueError(f"Unknown provider: {provider}")
+```
+
+**Configuration** (.env):
+```bash
+# Model selection
+LLM_PROVIDER=gemini  # "gemini" | "openai" | "anthropic"
+GEMINI_MODEL=gemini-2.0-flash-exp
+GEMINI_API_KEY=your-key-here
+
+# Future models (for easy switching)
+# OPENAI_MODEL=gpt-4-turbo
+# OPENAI_API_KEY=sk-...
+# ANTHROPIC_MODEL=claude-sonnet-4
+# ANTHROPIC_API_KEY=sk-ant-...
+```
+
+## System Outputs
+
+### What the Agent Produces
+
+**1. Agent Responses** (saved to MongoDB transcripts collection)
+
+```javascript
+{
+  _id: ObjectId("..."),
+  interview_id: ObjectId("..."),
+  speaker: "agent",
+  text: "That's impressive experience! Can you tell me more about how you handled scaling challenges with MongoDB?",
+  timestamp: ISODate("2026-02-18T10:30:45Z"),
+  audio_url: null,  // TTS service will populate this
+  metadata: {
+    phase: "TECHNICAL",
+    turn_count: 12,
+    is_fallback: false,
+    llm_provider: "gemini",
+    generation_time_ms: 450,
+    tokens_used: 120
+  }
+}
+```
+
+**2. Updated Interview State** (updates to interviews collection)
+
+```javascript
+{
+  _id: ObjectId("..."),
+  candidate_id: ObjectId("..."),
+  job_id: ObjectId("..."),
+  status: "in_progress",  // Updated
+  phase: "TECHNICAL",     // Updated on phase transitions
+  turn_count: 12,         // Incremented each turn
+  conversation_summary: "Candidate has 5 years backend experience...",  // Updated every 5 turns
+  started_at: ISODate("..."),
+  ended_at: null,
+  limits: {
+    max_duration_hit: false,
+    context_overflow: false,
+    forced_end_reason: null
+  },
+  metrics: {  // NEW: tracking metrics
+    total_tokens_used: 48500,
+    avg_response_time_ms: 650,
+    cache_hit_rate: 0.94,
+    llm_provider: "gemini"
+  },
+  updated_at: ISODate("2026-02-18T10:30:45Z")
+}
+```
+
+**3. Conversation Summary** (generated every 5 turns)
+
+```
+Example summary after 15 turns:
+"Candidate discussed 5 years of backend development experience with Python and MongoDB. Led a team of 4 engineers at previous company. Strong on system design and microservices architecture. Mentioned experience with Redis caching and Kubernetes deployments. Weakness: limited experience with real-time systems (only basic WebSocket knowledge). Currently working on scaling challenges for 10M+ users."
+```
+
+**4. TTS Handoff** (HTTP POST to TTS service)
+
+```json
+POST http://localhost:8080/synthesize
+{
+  "interview_id": "65f1a2b3c4d5e6f7g8h9i0j1",
+  "text": "That's impressive experience! Can you tell me more about how you handled scaling challenges with MongoDB?",
+  "speaker": "agent",
+  "voice_id": "interviewer_professional",
+  "speed": 1.0
+}
+```
+
+**5. Phase Transitions** (logged and updated in state)
+
+```
+Turn 4: INTRO → EXPERIENCE
+  Reason: Rapport established, min turns met, LLM signaled should_advance
+
+Turn 12: EXPERIENCE → TECHNICAL
+  Reason: Work history covered, max turns approaching
+
+Turn 25: TECHNICAL → BEHAVIORAL
+  Reason: Core skills assessed, LLM signaled should_advance
+```
+
+**6. Safeguard Triggers** (logged to console/file)
+
+```
+[WARNING] Interview 65f1a2b3... | Turn 45 | Duration: 62 minutes (approaching soft limit 90 min)
+[WARNING] Interview 65f1a2b3... | Turn 78 | Context: 145,000 tokens (warning threshold 150K)
+[CRITICAL] Interview 65f1a2b3... | Turn 95 | Duration: 122 minutes (HARD LIMIT HIT - forcing end)
+```
+
+**7. LangGraph State Snapshots** (for debugging/resume)
+
+```python
+# State at any point in the graph
+{
+  "interview_id": "65f1a2b3c4d5e6f7g8h9i0j1",
+  "phase": "TECHNICAL",
+  "turn_count": 12,
+  "agent_response": "That's impressive experience!...",
+  "should_advance_phase": false,
+  "should_end_interview": false,
+  "estimated_context_tokens": 3850,
+  "recent_messages": [
+    {"speaker": "candidate", "text": "I worked with MongoDB for 3 years..."},
+    {"speaker": "agent", "text": "What was your biggest challenge?"},
+    {"speaker": "candidate", "text": "Scaling to 10M users..."},
+    # ... last 6 messages
+  ]
+}
+```
 
 ## Constitution Check
 
