@@ -22,8 +22,9 @@ from tenacity import (
 )
 import logging
 
-from src.config import Config, logger
-from src.config.performance import (
+from src.config import (
+    Config,
+    logger,
     GEMINI_MODEL_CONVERSATION,
     GEMINI_MAX_OUTPUT_TOKENS,
     GEMINI_TEMPERATURE,

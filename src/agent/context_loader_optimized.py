@@ -14,7 +14,7 @@ from bson import ObjectId
 import structlog
 
 from src.agent.models import InterviewContext
-from src.config.performance import interview_cache, MAX_CONVERSATION_HISTORY
+from src.config import interview_cache, MAX_CONVERSATION_HISTORY
 from src.exceptions import DocumentNotFoundError, DatabaseException
 
 logger = structlog.get_logger()

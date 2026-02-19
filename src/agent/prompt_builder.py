@@ -23,7 +23,7 @@ Output: Return ONLY the spoken response. No explanations, JSON, or metadata."""
 
 
 # Concise phase instructions (from config)
-from src.config.performance import PHASE_INSTRUCTIONS
+from src.config import PHASE_INSTRUCTIONS
 
 
 def build_prompt(context: InterviewContext) -> str:
