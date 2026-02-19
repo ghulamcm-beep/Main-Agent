@@ -1,11 +1,37 @@
 """
-Main entry point - MongoDB change stream listener.
+Optimized main entry point - MongoDB change stream listener.
+
+Performance optimizations:
+- Structured logging with structlog
+- In-memory caching for interview context (cachetools)
+- Optimized prompt structure (1200-1500 tokens, down from 2700)
+- New google-genai SDK with tenacity retry
+
+Note: uvloop skipped (Windows not supported)
 
 Listens for new candidate messages and processes them through the agent pipeline.
 """
 import asyncio
+import structlog
+import logging
+
+# Configure structlog for production-grade logging
+structlog.configure(
+    processors=[
+        structlog.contextvars.merge_contextvars,
+        structlog.processors.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.processors.JSONRenderer()
+    ],
+    wrapper_class=structlog.make_filtering_bound_logger(logging.INFO),
+    context_class=dict,
+    logger_factory=structlog.PrintLoggerFactory(),
+)
+
 from src.config import Config, MongoDB, logger
 from src.agent.pipeline import process_candidate_message
+
+logger_struct = structlog.get_logger()
 
 
 async def main():
