@@ -16,12 +16,14 @@ async def setup_database():
 
     print("Setting up MongoDB database...")
 
-    # Drop all existing data (fresh start for testing)
-    print("\nClearing old data...")
-    collections = ["companies", "jobs", "candidates", "interviews", "transcripts"]
-    for collection in collections:
-        await db[collection].delete_many({})
-        print(f"   Cleared collection: {collection}")
+    # Check if data already exists
+    existing_interview = await db.interviews.find_one({})
+    if existing_interview:
+        print("\n[WARNING] Database already has data!")
+        print("Run 'uv run python clear_db.py' first to clear it.")
+        print("Aborting setup to prevent duplicates.\n")
+        client.close()
+        return
 
     # Create indexes
     print("\nCreating indexes...")

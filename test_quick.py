@@ -50,8 +50,9 @@ async def run_quick_test():
             "timestamp": datetime.utcnow()
         })
 
-        # Wait for agent (13s to stay within 5 req/min limit)
-        await asyncio.sleep(13)
+        # Wait for agent to process (adjust based on LLM speed)
+        # Ollama: 0.5-1s, Gemini API: 3-5s
+        await asyncio.sleep(2)
 
         # Check status
         interview = await db.interviews.find_one({"_id": interview_id})
