@@ -190,6 +190,7 @@ async def load_interview_context(
             "candidate_id": str(interview["candidate_id"]),
             "job_id": str(interview["job_id"]),
             "started_at": interview.get("started_at"),
+            "candidate_name": candidate["name"],  # Added for prompt personalization
             "candidate_cv": candidate["cv_text"],
             "job_description": job["description"],
             "company_info": company["info"],

@@ -74,6 +74,7 @@ class InterviewContext(BaseModel):
     conversation_summary: str = ""
 
     # Static context (from references)
+    candidate_name: str  # Added for prompt personalization
     candidate_cv: str
     job_description: str
     company_info: str
