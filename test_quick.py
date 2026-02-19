@@ -4,7 +4,7 @@ Quick interview test - just 4 messages to stay within free tier.
 Run this AFTER starting the agent with: uv run python src/main.py
 """
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from motor.motor_asyncio import AsyncIOMotorClient
 
 
@@ -47,7 +47,7 @@ async def run_quick_test():
             "interview_id": interview_id,
             "speaker": "candidate",
             "text": message,
-            "timestamp": datetime.utcnow()
+            "timestamp": datetime.now(timezone.utc)
         })
 
         # Wait for agent to process (adjust based on LLM speed)
