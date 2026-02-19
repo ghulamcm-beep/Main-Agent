@@ -184,6 +184,7 @@ async def load_interview_context(
         ]
 
         # 6. Cache static data (won't change during interview)
+        # Note: Only cache fields that match InterviewContext model
         cached_context = {
             "interview_id": interview_id,
             "candidate_id": str(interview["candidate_id"]),
@@ -193,7 +194,8 @@ async def load_interview_context(
             "job_description": job["description"],
             "company_info": company["info"],
             "required_skills": job.get("required_skills", []),
-            "experience_level": job.get("experience_level", "")
+            "experience_level": job.get("experience_level", ""),
+            "estimated_context_tokens": 0  # Added to match model
         }
 
         interview_cache[cache_key] = cached_context
