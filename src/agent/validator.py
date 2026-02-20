@@ -6,17 +6,15 @@ from src.agent.models import ValidationResult
 from src.config import logger
 
 
-# Forbidden patterns that indicate prompt leaks
+# Forbidden patterns that indicate genuine prompt leaks or persona breaks.
+# These must be specific enough to NOT match normal interviewer language.
 FORBIDDEN_PATTERNS = [
     r"system prompt",
-    r"instruction",
-    r"you are",
-    r"assistant",
     r"ai language model",
-    r"as an ai",
-    r"i cannot",
-    r"i'm (an|a) ",
-    r"my (role|purpose|instruction)",
+    r"as an ai[,\s]",
+    r"i('m| am) an? (ai|artificial intelligence|language model|chatbot|virtual assistant)\b",
+    r"my (system |hidden |secret )?(instructions|programming|training) (say|tell|require|forbid)",
+    r"i cannot (do that|assist|help).{0,30}(ai|language model|not (programmed|designed|trained))",
 ]
 
 
@@ -50,8 +48,8 @@ def validate_output(text: str) -> ValidationResult:
     if len(text_clean) < 10:
         errors.append(f"Response too short: {len(text_clean)} chars (min: 10)")
 
-    if len(text_clean) > 500:
-        errors.append(f"Response too long: {len(text_clean)} chars (max: 500)")
+    if len(text_clean) > 800:
+        errors.append(f"Response too long: {len(text_clean)} chars (max: 800)")
 
     # 3. Security checks - prompt leaks
     text_lower = text_clean.lower()

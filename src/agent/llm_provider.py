@@ -11,12 +11,12 @@ Performance optimizations:
 from abc import ABC, abstractmethod
 from google import genai
 from google.genai import types
+import re
 import time
 import structlog
 from tenacity import (
     retry,
     stop_after_attempt,
-    wait_exponential,
     retry_if_exception_type,
     before_sleep_log
 )
@@ -30,7 +30,6 @@ from src.config import (
     GEMINI_TEMPERATURE,
     GEMINI_TOP_P,
     RETRY_MAX_ATTEMPTS,
-    RETRY_WAIT_MULTIPLIER,
     RETRY_WAIT_MIN,
     RETRY_WAIT_MAX
 )
@@ -38,6 +37,37 @@ from src.exceptions import LLMException
 from src.agent.retry import llm_circuit_breaker
 
 logger_struct = structlog.get_logger()
+
+
+def _parse_retry_delay(exc: Exception) -> float:
+    """
+    Extract the server-recommended retry delay from a 429 error.
+
+    Gemini returns: {'@type': '...RetryInfo', 'retryDelay': '41s'}
+    Falls back to RETRY_WAIT_MAX if the field is absent or unparseable.
+    """
+    match = re.search(r"retryDelay['\"]:\s*['\"](\d+(?:\.\d+)?)s", str(exc))
+    if match:
+        return float(match.group(1))
+    return float(RETRY_WAIT_MAX)
+
+
+def _gemini_wait(retry_state) -> float:
+    """
+    Custom tenacity wait: honour the server's retryDelay on 429,
+    use exponential backoff for every other error.
+    """
+    exc = retry_state.outcome.exception()
+    if exc and ("429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc)):
+        delay = _parse_retry_delay(exc)
+        logger_struct.warning(
+            "rate_limited_honouring_retry_delay",
+            delay_seconds=delay,
+            attempt=retry_state.attempt_number
+        )
+        return delay
+    # Exponential backoff for non-rate-limit errors
+    return min(RETRY_WAIT_MIN * (2 ** (retry_state.attempt_number - 1)), RETRY_WAIT_MAX)
 
 
 class LLMProvider(ABC):
@@ -59,14 +89,8 @@ class GeminiProvider(LLMProvider):
 
     @retry(
         stop=stop_after_attempt(RETRY_MAX_ATTEMPTS),
-        wait=wait_exponential(
-            multiplier=RETRY_WAIT_MULTIPLIER,
-            min=RETRY_WAIT_MIN,
-            max=RETRY_WAIT_MAX
-        ),
-        retry=retry_if_exception_type((
-            Exception,  # Retry on any exception for now
-        )),
+        wait=_gemini_wait,
+        retry=retry_if_exception_type(Exception),
         before_sleep=before_sleep_log(logger_struct, logging.WARNING),
         reraise=True
     )

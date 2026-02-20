@@ -33,7 +33,7 @@ from src.agent.summary_generator import generate_summary, should_update_summary
 from src.agent.phases import should_advance_phase, get_next_phase, should_end_interview
 from src.agent.evaluator import generate_evaluation
 from src.agent.safeguards import check_interview_safeguards, truncate_candidate_message, get_graceful_closing_message
-from src.config import Config, logger
+from src.config import Config, logger, ENABLE_FALLBACK_RESPONSES
 from src.exceptions import (
     LLMException,
     OutputValidationError,
@@ -155,8 +155,11 @@ async def process_candidate_message(
         except LLMException as e:
             stage3_latency = (time.perf_counter() - stage3_start) * 1000
             logger_struct.error("stage3_llm_failed", error=str(e), latency_ms=round(stage3_latency, 2))
-            response_text = get_fallback_response(context.phase)
-            is_fallback = True
+            if ENABLE_FALLBACK_RESPONSES:
+                response_text = get_fallback_response(context.phase)
+                is_fallback = True
+            else:
+                raise
 
         # ===== STAGE 4: VALIDATE OUTPUT =====
         stage4_start = time.perf_counter()
@@ -167,8 +170,11 @@ async def process_candidate_message(
 
         if not validation.is_valid:
             logger.warning(f"Validation failed: {validation.errors}")
-            response_text = get_fallback_response(context.phase)
-            is_fallback = True
+            if ENABLE_FALLBACK_RESPONSES:
+                response_text = get_fallback_response(context.phase)
+                is_fallback = True
+            else:
+                logger.warning("Fallback disabled — using LLM output despite validation warnings")
 
         # ===== STAGE 5: SAVE & SEND =====
         logger.info(f"[STAGE 5] Saving response and updating state")

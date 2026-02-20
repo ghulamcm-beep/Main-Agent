@@ -1,4 +1,5 @@
 """
+
 Configuration management and MongoDB connection setup.
 Includes performance optimization settings.
 """
@@ -46,12 +47,12 @@ TARGET_PROMPT_TOKENS_MIN = 1200
 TARGET_PROMPT_TOKENS_MAX = 1500
 TARGET_CACHE_HIT_RATE = 0.99  # 99%
 
-# LLM Configuration (Optimized)
-GEMINI_MODEL_CONVERSATION = "gemini-2.5-flash"
-GEMINI_MODEL_EVALUATION = "gemini-1.5-pro"
-GEMINI_MAX_OUTPUT_TOKENS = 150
-GEMINI_TEMPERATURE = 0.7
-GEMINI_TOP_P = 0.9
+# LLM Configuration — all values controlled via .env
+GEMINI_MODEL_CONVERSATION = os.getenv("GEMINI_MODEL_CONVERSATION", "gemini-2.0-flash")
+GEMINI_MODEL_EVALUATION = os.getenv("GEMINI_MODEL_EVALUATION", "gemini-1.5-pro")
+GEMINI_MAX_OUTPUT_TOKENS = int(os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "1000"))
+GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.7"))
+GEMINI_TOP_P = float(os.getenv("GEMINI_TOP_P", "0.9"))
 
 # Retry Configuration (Tenacity)
 RETRY_MAX_ATTEMPTS = 3
@@ -62,13 +63,34 @@ RETRY_WAIT_MAX = 10
 # Prompt Optimization
 MAX_CONVERSATION_HISTORY = 3  # Last 3 messages only
 
-# Concise phase instructions (150 tokens total, down from 400)
+# Fallback responses — set True to use hardcoded strings when LLM fails or validation fails.
+# When False, exceptions propagate and validation warnings are logged but do not replace LLM output.
+ENABLE_FALLBACK_RESPONSES = False
+
 PHASE_INSTRUCTIONS = {
-    "INTRO": "Greet warmly. Ask about their background.",
-    "EXPERIENCE": "Dive into past roles. Ask about specific projects and achievements.",
-    "TECHNICAL": "Assess technical skills. Ask about technologies and problem-solving.",
-    "BEHAVIORAL": "Evaluate soft skills. Ask about teamwork and challenges.",
-    "CLOSING": "Wrap up. Ask if they have questions."
+    "INTRO": (
+        "Welcome the candidate warmly and make them feel comfortable. "
+        "Ask one open-ended question to understand what draws them to this role and what they hope to bring to it."
+    ),
+    "EXPERIENCE": (
+        "Explore the candidate's work history in depth. Ask for specific examples with real outcomes — "
+        "team sizes, timelines, metrics, and the impact of their decisions. "
+        "Probe into their most significant projects and what they personally contributed."
+    ),
+    "TECHNICAL": (
+        "Assess technical depth and problem-solving ability. Ask how they applied their technical skills "
+        "to real challenges — design decisions, trade-offs, debugging approaches, and architecture choices. "
+        "Ask follow-ups that reveal how deeply they understand the systems they built."
+    ),
+    "BEHAVIORAL": (
+        "Evaluate soft skills using specific past situations. Ask about times they led a team, "
+        "resolved a conflict, handled failure, or delivered under pressure. "
+        "Follow up to understand their thought process and what they learned."
+    ),
+    "CLOSING": (
+        "Wrap up the interview positively. Thank the candidate for their time and answers. "
+        "Invite them to ask any questions they have about the role, the team, the tech stack, or the company culture."
+    ),
 }
 
 # ============================================================
@@ -84,13 +106,12 @@ class Config:
     # LLM Provider
     LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini")
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-    GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash-exp")
 
-    # OpenAI (for future)
+    # OpenAI
     OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
     OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4-turbo")
 
-    # Anthropic (for future)
+    # Anthropic
     ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
     ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4")
 
