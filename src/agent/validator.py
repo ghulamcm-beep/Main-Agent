@@ -48,8 +48,8 @@ def validate_output(text: str) -> ValidationResult:
     if len(text_clean) < 10:
         errors.append(f"Response too short: {len(text_clean)} chars (min: 10)")
 
-    if len(text_clean) > 800:
-        errors.append(f"Response too long: {len(text_clean)} chars (max: 800)")
+    if len(text_clean) > 500:
+        errors.append(f"Response too long: {len(text_clean)} chars (max: 500)")
 
     # 3. Security checks - prompt leaks
     text_lower = text_clean.lower()

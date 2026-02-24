@@ -7,6 +7,7 @@ Tests:
 - Latency within 900ms target
 - Error handling and fallbacks
 """
+import asyncio
 import pytest
 import pytest_asyncio
 from datetime import datetime
@@ -81,6 +82,7 @@ async def setup_pipeline_mocks(mock_db, sample_ids):
         "status": "in_progress",
         "phase": "TECHNICAL",
         "turn_count": 5,
+        "phase_turn_count": 1,
         "conversation_summary": "Candidate discussed backend development.",
         "started_at": datetime.utcnow()
     }
@@ -121,8 +123,6 @@ async def test_pipeline_end_to_end_success(
     sample_ids
 ):
     """Test complete pipeline execution from trigger to save"""
-    mock_db = await setup_pipeline_mocks
-
     # Mock LLM provider to return a valid response
     with patch("src.agent.pipeline.get_llm_provider") as mock_get_provider:
         mock_provider = AsyncMock()
@@ -133,7 +133,7 @@ async def test_pipeline_end_to_end_success(
 
         # Execute pipeline
         output = await process_candidate_message(
-            mock_db,
+            setup_pipeline_mocks,
             sample_ids["transcript_id"]
         )
 
@@ -145,10 +145,10 @@ async def test_pipeline_end_to_end_success(
         assert output.is_fallback is False
 
         # Verify transcript was saved
-        assert mock_db.transcripts.insert_one.called
+        assert setup_pipeline_mocks.transcripts.insert_one.called
 
         # Verify interview was updated
-        assert mock_db.interviews.update_one.called
+        assert setup_pipeline_mocks.interviews.update_one.called
 
 
 @pytest.mark.asyncio
@@ -157,8 +157,6 @@ async def test_pipeline_response_saved_correctly(
     sample_ids
 ):
     """Test that response is saved with correct structure"""
-    mock_db = await setup_pipeline_mocks
-
     with patch("src.agent.pipeline.get_llm_provider") as mock_get_provider:
         mock_provider = AsyncMock()
         mock_provider.generate = AsyncMock(
@@ -166,10 +164,10 @@ async def test_pipeline_response_saved_correctly(
         )
         mock_get_provider.return_value = mock_provider
 
-        await process_candidate_message(mock_db, sample_ids["transcript_id"])
+        await process_candidate_message(setup_pipeline_mocks, sample_ids["transcript_id"])
 
         # Verify insert_one was called with correct structure
-        call_args = mock_db.transcripts.insert_one.call_args[0][0]
+        call_args = setup_pipeline_mocks.transcripts.insert_one.call_args[0][0]
 
         assert call_args["interview_id"] == sample_ids["interview_id"]
         assert call_args["speaker"] == "agent"
@@ -186,17 +184,15 @@ async def test_pipeline_turn_count_updated(
     sample_ids
 ):
     """Test that interview turn_count is incremented"""
-    mock_db = await setup_pipeline_mocks
-
     with patch("src.agent.pipeline.get_llm_provider") as mock_get_provider:
         mock_provider = AsyncMock()
         mock_provider.generate = AsyncMock(return_value="What technologies did you use?")
         mock_get_provider.return_value = mock_provider
 
-        await process_candidate_message(mock_db, sample_ids["transcript_id"])
+        await process_candidate_message(setup_pipeline_mocks, sample_ids["transcript_id"])
 
         # Verify update_one was called
-        call_args = mock_db.interviews.update_one.call_args
+        call_args = setup_pipeline_mocks.interviews.update_one.call_args
 
         # Check filter (first argument)
         assert call_args[0][0]["_id"] == sample_ids["interview_id"]
@@ -214,16 +210,16 @@ async def test_pipeline_llm_failure_uses_fallback(
     setup_pipeline_mocks,
     sample_ids
 ):
-    """Test that LLM failures trigger fallback responses"""
-    mock_db = await setup_pipeline_mocks
-
-    with patch("src.agent.pipeline.get_llm_provider") as mock_get_provider:
-        # Mock LLM to raise exception
+    """Test that LLM failures trigger fallback responses when fallbacks enabled"""
+    with patch("src.agent.pipeline.get_llm_provider") as mock_get_provider, \
+         patch("src.agent.pipeline.ENABLE_FALLBACK_RESPONSES", True):
+        # Mock LLM to raise LLMException
+        from src.exceptions import LLMException
         mock_provider = AsyncMock()
-        mock_provider.generate = AsyncMock(side_effect=Exception("LLM service unavailable"))
+        mock_provider.generate = AsyncMock(side_effect=LLMException("LLM service unavailable"))
         mock_get_provider.return_value = mock_provider
 
-        output = await process_candidate_message(mock_db, sample_ids["transcript_id"])
+        output = await process_candidate_message(setup_pipeline_mocks, sample_ids["transcript_id"])
 
         # Should use fallback
         assert output.is_fallback is True
@@ -236,10 +232,9 @@ async def test_pipeline_validation_failure_uses_fallback(
     setup_pipeline_mocks,
     sample_ids
 ):
-    """Test that validation failures trigger fallback responses"""
-    mock_db = await setup_pipeline_mocks
-
-    with patch("src.agent.pipeline.get_llm_provider") as mock_get_provider:
+    """Test that validation failures trigger fallback responses when fallbacks enabled"""
+    with patch("src.agent.pipeline.get_llm_provider") as mock_get_provider, \
+         patch("src.agent.pipeline.ENABLE_FALLBACK_RESPONSES", True):
         # Mock LLM to return invalid response (JSON)
         mock_provider = AsyncMock()
         mock_provider.generate = AsyncMock(
@@ -247,7 +242,7 @@ async def test_pipeline_validation_failure_uses_fallback(
         )
         mock_get_provider.return_value = mock_provider
 
-        output = await process_candidate_message(mock_db, sample_ids["transcript_id"])
+        output = await process_candidate_message(setup_pipeline_mocks, sample_ids["transcript_id"])
 
         # Should use fallback due to validation failure
         assert output.is_fallback is True
@@ -261,8 +256,6 @@ async def test_pipeline_latency_within_target(
     """Test that pipeline completes within 900ms target (with mocks)"""
     import time
 
-    mock_db = await setup_pipeline_mocks
-
     with patch("src.agent.pipeline.get_llm_provider") as mock_get_provider:
         # Simulate realistic LLM latency (200ms)
         async def mock_generate(prompt):
@@ -274,11 +267,10 @@ async def test_pipeline_latency_within_target(
         mock_get_provider.return_value = mock_provider
 
         start = time.time()
-        await process_candidate_message(mock_db, sample_ids["transcript_id"])
+        await process_candidate_message(setup_pipeline_mocks, sample_ids["transcript_id"])
         elapsed = (time.time() - start) * 1000  # Convert to ms
 
-        # With mocked DB and simulated LLM, should be <400ms
-        # (In production with real DB/LLM, target is <900ms)
+        # With mocked DB and simulated LLM, should be <900ms
         assert elapsed < 900, f"Pipeline took {elapsed}ms (target <900ms)"
 
 
@@ -288,13 +280,11 @@ async def test_pipeline_interview_completed_error(
     sample_ids
 ):
     """Test that completed interviews raise appropriate error"""
-    mock_db = await setup_pipeline_mocks
-
     # Mock interview as completed
-    mock_db.interviews.find_one.return_value["status"] = "completed"
+    setup_pipeline_mocks.interviews.find_one.return_value["status"] = "completed"
 
     with pytest.raises(Exception):  # Should raise InterviewCompletedError
-        await process_candidate_message(mock_db, sample_ids["transcript_id"])
+        await process_candidate_message(setup_pipeline_mocks, sample_ids["transcript_id"])
 
 
 @pytest.mark.asyncio
@@ -303,16 +293,14 @@ async def test_pipeline_metadata_tracking(
     sample_ids
 ):
     """Test that metadata is tracked correctly"""
-    mock_db = await setup_pipeline_mocks
-
     with patch("src.agent.pipeline.get_llm_provider") as mock_get_provider:
         mock_provider = AsyncMock()
         mock_provider.generate = AsyncMock(return_value="Tell me about your experience?")
         mock_get_provider.return_value = mock_provider
 
-        await process_candidate_message(mock_db, sample_ids["transcript_id"])
+        await process_candidate_message(setup_pipeline_mocks, sample_ids["transcript_id"])
 
-        call_args = mock_db.transcripts.insert_one.call_args[0][0]
+        call_args = setup_pipeline_mocks.transcripts.insert_one.call_args[0][0]
         metadata = call_args["metadata"]
 
         # Verify metadata fields
@@ -321,7 +309,3 @@ async def test_pipeline_metadata_tracking(
         assert "is_fallback" in metadata
         assert "llm_provider" in metadata
         assert "estimated_tokens" in metadata
-
-
-# Import asyncio for sleep in latency test
-import asyncio

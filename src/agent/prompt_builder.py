@@ -53,7 +53,14 @@ def build_prompt(context: InterviewContext) -> str:
             for msg in context.recent_messages[-3:]  # Last 3 messages only
         ])
     else:
-        recent_conv = "(Interview starting)"
+        recent_conv = "(No previous conversation)"
+
+    # Format conversation summary
+    summary_section = (
+        context.conversation_summary
+        if context.conversation_summary
+        else "(No summary yet - interview just started)"
+    )
 
     # Get phase instruction (concise)
     phase_instruction = PHASE_INSTRUCTIONS.get(context.phase, "Continue interview")
@@ -70,6 +77,9 @@ Candidate: {context.candidate_name}
 
 CURRENT PHASE: {context.phase}
 Instruction: {phase_instruction}
+
+CONVERSATION SUMMARY:
+{summary_section}
 
 RECENT CONVERSATION:
 {recent_conv}

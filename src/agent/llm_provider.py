@@ -34,7 +34,7 @@ from src.config import (
     RETRY_WAIT_MAX
 )
 from src.exceptions import LLMException
-from src.agent.retry import llm_circuit_breaker
+from src.agent.retry import llm_circuit_breaker, summary_circuit_breaker
 
 logger_struct = structlog.get_logger()
 
@@ -78,6 +78,12 @@ class LLMProvider(ABC):
         """Generate response from LLM"""
         pass
 
+    async def generate_summary(self, prompt: str) -> str:
+        """Generate a summary response.  Default: delegates to generate().
+        Override in providers that need a separate circuit breaker for summaries.
+        """
+        return await self.generate(prompt)
+
 
 class GeminiProvider(LLMProvider):
     """Optimized Gemini Flash 2.5 implementation with tenacity retry"""
@@ -87,6 +93,45 @@ class GeminiProvider(LLMProvider):
         self.model = GEMINI_MODEL_CONVERSATION
         logger_struct.info("gemini_provider_initialized", model=self.model)
 
+    async def _call_gemini(self, prompt: str) -> str:
+        """Core Gemini API call — no retry, no circuit breaker."""
+        start_time = time.perf_counter()
+        try:
+            logger_struct.debug("gemini_request_starting", model=self.model)
+
+            response = await self.client.aio.models.generate_content(
+                model=self.model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    max_output_tokens=GEMINI_MAX_OUTPUT_TOKENS,
+                    temperature=GEMINI_TEMPERATURE,
+                    top_p=GEMINI_TOP_P
+                )
+            )
+
+            if not response.text:
+                raise LLMException("Gemini returned empty response")
+
+            latency_ms = (time.perf_counter() - start_time) * 1000
+            logger_struct.info(
+                "gemini_response_generated",
+                latency_ms=round(latency_ms, 2),
+                response_length=len(response.text),
+                model=self.model
+            )
+            return response.text
+
+        except Exception as e:
+            latency_ms = (time.perf_counter() - start_time) * 1000
+            logger_struct.error(
+                "gemini_generation_failed",
+                error=str(e),
+                error_type=type(e).__name__,
+                latency_ms=round(latency_ms, 2),
+                exc_info=True
+            )
+            raise LLMException(f"Gemini error: {e}")
+
     @retry(
         stop=stop_after_attempt(RETRY_MAX_ATTEMPTS),
         wait=_gemini_wait,
@@ -95,66 +140,21 @@ class GeminiProvider(LLMProvider):
         reraise=True
     )
     async def generate(self, prompt: str) -> str:
+        """Generate interview response through the main circuit breaker."""
+        return await llm_circuit_breaker.call(self._call_gemini, prompt)
+
+    @retry(
+        stop=stop_after_attempt(RETRY_MAX_ATTEMPTS),
+        wait=_gemini_wait,
+        retry=retry_if_exception_type(Exception),
+        before_sleep=before_sleep_log(logger_struct, logging.WARNING),
+        reraise=True
+    )
+    async def generate_summary(self, prompt: str) -> str:
+        """Generate summary through a separate circuit breaker.
+        Failures here cannot open the main interview circuit breaker.
         """
-        Generate response using Gemini with automatic retry.
-
-        Performance optimizations:
-        - Uses new google-genai SDK (30-50% faster)
-        - Tenacity retry (3 attempts, exponential backoff)
-        - Structured logging with latency tracking
-        - Circuit breaker for failure protection
-
-        Args:
-            prompt: Complete prompt string
-
-        Returns:
-            Generated text response
-        """
-        start_time = time.perf_counter()
-
-        async def _generate():
-            try:
-                logger_struct.debug("gemini_request_starting", model=self.model)
-
-                # Call Gemini with optimized config
-                response = await self.client.aio.models.generate_content(
-                    model=self.model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        max_output_tokens=GEMINI_MAX_OUTPUT_TOKENS,
-                        temperature=GEMINI_TEMPERATURE,
-                        top_p=GEMINI_TOP_P
-                    )
-                )
-
-                if not response.text:
-                    raise LLMException("Gemini returned empty response")
-
-                # Calculate latency
-                latency_ms = (time.perf_counter() - start_time) * 1000
-
-                logger_struct.info(
-                    "gemini_response_generated",
-                    latency_ms=round(latency_ms, 2),
-                    response_length=len(response.text),
-                    model=self.model
-                )
-
-                return response.text.strip()
-
-            except Exception as e:
-                latency_ms = (time.perf_counter() - start_time) * 1000
-                logger_struct.error(
-                    "gemini_generation_failed",
-                    error=str(e),
-                    error_type=type(e).__name__,
-                    latency_ms=round(latency_ms, 2),
-                    exc_info=True
-                )
-                raise LLMException(f"Gemini error: {e}")
-
-        # Call through circuit breaker
-        return await llm_circuit_breaker.call(_generate)
+        return await summary_circuit_breaker.call(self._call_gemini, prompt)
 
 
 class OpenAIProvider(LLMProvider):
@@ -177,7 +177,7 @@ class OpenAIProvider(LLMProvider):
                 temperature=0.7
             )
 
-            return response.choices[0].message.content.strip()
+            return response.choices[0].message.content
 
         except Exception as e:
             logger.error(f"OpenAI generation failed: {e}")
@@ -204,23 +204,34 @@ class AnthropicProvider(LLMProvider):
                 temperature=0.7
             )
 
-            return response.content[0].text.strip()
+            return response.content[0].text
 
         except Exception as e:
             logger.error(f"Anthropic generation failed: {e}")
             raise LLMException(f"Anthropic error: {e}")
 
 
+# Module-level singleton — created once at first call, reused for every message.
+# This avoids creating a new genai.Client (HTTP session + TLS handshake) on every turn.
+_provider_instance: LLMProvider | None = None
+
+
 def get_llm_provider() -> LLMProvider:
-    """Factory function to get configured LLM provider"""
+    """Return the singleton LLM provider, initializing it on first call."""
+    global _provider_instance
 
-    provider = Config.LLM_PROVIDER.lower()
+    if _provider_instance is None:
+        provider = Config.LLM_PROVIDER.lower()
 
-    if provider == "gemini":
-        return GeminiProvider()
-    elif provider == "openai":
-        return OpenAIProvider()
-    elif provider == "anthropic":
-        return AnthropicProvider()
-    else:
-        raise ValueError(f"Unknown LLM provider: {provider}")
+        if provider == "gemini":
+            _provider_instance = GeminiProvider()
+        elif provider == "openai":
+            _provider_instance = OpenAIProvider()
+        elif provider == "anthropic":
+            _provider_instance = AnthropicProvider()
+        else:
+            raise ValueError(f"Unknown LLM provider: {provider}")
+
+        logger_struct.info("llm_provider_singleton_created", provider=provider)
+
+    return _provider_instance

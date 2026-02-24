@@ -60,7 +60,7 @@ async def load_interview_context(
         candidate, job = await asyncio.gather(
             db.candidates.find_one(
                 {"_id": interview["candidate_id"]},
-                projection={"cv_text": 1}
+                projection={"name": 1, "cv_text": 1}
             ),
             db.jobs.find_one(
                 {"_id": interview["job_id"]},
@@ -111,6 +111,7 @@ async def load_interview_context(
             status=interview["status"],
             started_at=interview.get("started_at"),
             conversation_summary=interview.get("conversation_summary", ""),
+            candidate_name=candidate.get("name", "Candidate"),
             candidate_cv=candidate["cv_text"],
             job_description=job["description"],
             company_info=company["info"],

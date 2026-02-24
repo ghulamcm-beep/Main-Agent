@@ -82,7 +82,7 @@ class CircuitBreaker:
         if self.state == "OPEN":
             # Check if recovery timeout passed
             if self.last_failure_time:
-                time_since_failure = (asyncio.get_event_loop().time() - self.last_failure_time)
+                time_since_failure = (asyncio.get_running_loop().time() - self.last_failure_time)
                 if time_since_failure >= self.recovery_timeout:
                     logger.info("[CIRCUIT BREAKER] Entering HALF_OPEN state")
                     self.state = "HALF_OPEN"
@@ -102,7 +102,7 @@ class CircuitBreaker:
 
         except Exception as e:
             self.failure_count += 1
-            self.last_failure_time = asyncio.get_event_loop().time()
+            self.last_failure_time = asyncio.get_running_loop().time()
 
             logger.warning(
                 f"[CIRCUIT BREAKER] Failure {self.failure_count}/{self.failure_threshold}: {str(e)[:100]}"
@@ -118,8 +118,15 @@ class CircuitBreaker:
             raise
 
 
-# Global circuit breaker instance for LLM calls
+# Global circuit breaker instance for main interview LLM calls
 llm_circuit_breaker = CircuitBreaker(
+    failure_threshold=5,
+    recovery_timeout=60
+)
+
+# Separate circuit breaker for summary generation.
+# Keeps summary failures isolated so they cannot open the main circuit.
+summary_circuit_breaker = CircuitBreaker(
     failure_threshold=5,
     recovery_timeout=60
 )

@@ -68,10 +68,25 @@ async def main():
             }
         ]
 
+        # Deduplication: track recently-processed transcript IDs.
+        # Bounded to 500 entries to avoid unbounded memory growth.
+        processed_ids: set[str] = set()
+        MAX_PROCESSED_IDS = 500
+
         async with db.transcripts.watch(pipeline) as stream:
             async for change in stream:
                 transcript = change["fullDocument"]
                 transcript_id = str(transcript["_id"])
+
+                # Skip if we already scheduled processing for this transcript
+                if transcript_id in processed_ids:
+                    logger.info(f"[SKIP] Duplicate change event for transcript {transcript_id}")
+                    continue
+
+                processed_ids.add(transcript_id)
+                # Evict oldest entries once cap is reached (keep set bounded)
+                if len(processed_ids) > MAX_PROCESSED_IDS:
+                    processed_ids.pop()
 
                 logger.info(f"\n[NEW MESSAGE] Received")
                 logger.info(f"   Transcript ID: {transcript_id}")

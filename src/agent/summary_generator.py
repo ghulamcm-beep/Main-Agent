@@ -46,14 +46,14 @@ Summary (max 500 chars):"""
 
     try:
         llm = get_llm_provider()
-        summary = await llm.generate(prompt)
+        summary = await llm.generate_summary(prompt)
 
         # Enforce 500 char limit
         if len(summary) > 500:
             summary = summary[:497] + "..."
 
         logger.info(f"Generated summary: {len(summary)} chars")
-        return summary.strip()
+        return summary
 
     except Exception as e:
         logger.error(f"Summary generation failed: {e}")
