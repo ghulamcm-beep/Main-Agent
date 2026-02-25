@@ -5,6 +5,7 @@ Includes performance optimization settings.
 """
 import os
 import logging
+from logging.handlers import RotatingFileHandler
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
 from cachetools import TTLCache
@@ -13,13 +14,24 @@ from cachetools import TTLCache
 load_dotenv()
 
 # Logging configuration
+# LOG_FILE controls where logs go:
+#   - Set to a path (default "agent.log") → stdout + rotating file (local dev)
+#   - Set to "" or unset in Docker       → stdout only (Docker daemon captures it)
+_log_handlers: list[logging.Handler] = [logging.StreamHandler()]
+_log_file = os.getenv("LOG_FILE", "agent.log")
+if _log_file:
+    _log_handlers.append(
+        RotatingFileHandler(
+            _log_file,
+            maxBytes=10 * 1024 * 1024,  # 10 MB per file
+            backupCount=5               # keep agent.log + 5 rotated files
+        )
+    )
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.StreamHandler(),
-        logging.FileHandler('agent.log')
-    ]
+    handlers=_log_handlers
 )
 
 logger = logging.getLogger(__name__)

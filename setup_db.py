@@ -133,7 +133,7 @@ async def setup_database():
     print("[DONE] Database setup complete!")
     print("="*60)
     print(f"\nSample Interview ID: {interview_id}")
-    print(f"Use test_insert.py to send a candidate message")
+    print(f"Run 'python run_demo.py' to start the agent and send test messages")
 
     client.close()
 
