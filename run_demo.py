@@ -77,8 +77,9 @@ async def run_test():
 
 if __name__ == "__main__":
     # Start exactly one agent process
+    # -u = unbuffered stdout/stderr so log file is written immediately
     proc = subprocess.Popen(
-        [sys.executable, "src/main.py"],
+        [sys.executable, "-u", "src/main.py"],
         stdout=open("agent_output.log", "w"),
         stderr=subprocess.STDOUT
     )
